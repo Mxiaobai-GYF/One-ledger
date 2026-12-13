@@ -1,0 +1,31 @@
+# 依赖与构建产物
+node_modules/
+dist/
+dist.lnk
+.npm-cache/
+.pnpm-store/
+.tmp/
+.shots/
+*.log
+.env.local
+.env
+
+# 本地语音模型（体积大，用 scripts/fetch-vosk-model.ps1 下载）
+tools/asr/
+android/app/src/main/assets/vosk-model.zip
+
+# 打包好的 APK（体积大，需要时自己构建）
+builds/
+
+# 截图归档（历史过程图，不进仓库）
+docs/screenshots/_archive/
+
+# Android / Capacitor
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/capacitor-cordova-android-plugins/build/
+android/app/release/
+*.keystore
+*.jks

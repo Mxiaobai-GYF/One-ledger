@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">One记账</string>
+    <string name="title_activity_main">One记账</string>
+    <string name="package_name">com.one.ledger</string>
+    <string name="custom_url_scheme">com.one.ledger</string>
+</resources>

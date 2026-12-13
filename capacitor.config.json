@@ -1,0 +1,30 @@
+{
+  "appId": "com.one.ledger",
+  "appName": "One记账",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#F4F2ED",
+    "allowMixedContent": true,
+    "webContentsDebuggingEnabled": true
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 400,
+      "launchAutoHide": true,
+      "backgroundColor": "#F4F2ED",
+      "androidScaleType": "CENTER_CROP",
+      "showSpinner": false,
+      "splashFullScreen": true,
+      "splashImmersive": false
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#00000000",
+      "overlaysWebView": true,
+      "animation": "NONE"
+    },
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}

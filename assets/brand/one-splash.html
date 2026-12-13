@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>One 开屏动画</title>
+<!--
+  One 一笔书写开屏动画（给开发 agent 的说明）
+  - 三条 SVG 路径依次用 stroke-dashoffset 动画描出：O 内侧起笔 0.35s → 主笔画 One+花体尾巴 1.6s → 下划线 0.4s，总时长约 2.35s，之后停留
+  - 移植到原生：Android 可用 VectorDrawable 的 trimPathStart/End 或自定义 View 按 PathMeasure 截取；Flutter 用 CustomPainter + PathMetric.extractPath；WebView 直接嵌本文件即可
+  - 颜色变量在下方 :root / body.dark 里改；点击画面重播，双击切换深/浅底（仅预览用，正式开屏去掉交互）
+-->
+<style>
+  :root { --bg: #F4F2ED; --ink: #191919; }
+  body.dark { --bg: #0B0E11; --ink: #F2F2F2; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background: var(--bg); height: 100vh; display:flex; align-items:center; justify-content:center; transition: background .4s; cursor:pointer; }
+  svg { width: min(88vw, 88vh); height: auto; }
+  path { fill:none; stroke: var(--ink); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; transition: stroke .4s; }
+</style>
+</head>
+<body>
+<svg viewBox="0 0 1000 1000">
+  <path id="inner" d="M 312 408 C 278 446, 240 512, 230 570"/>
+  <path id="main" d="M 448 392 C 438 342, 372 322, 312 350 C 242 382, 192 466, 196 550 C 199 626, 244 668, 296 650 C 358 628, 424 540, 442 458 C 448 430, 450 410, 448 392 C 440 448, 420 502, 402 530 C 434 498, 462 468, 486 462 C 476 498, 462 536, 454 566 C 474 520, 506 472, 538 458 C 562 448, 568 486, 558 530 C 552 558, 548 578, 560 584 C 582 540, 600 492, 610 452 C 648 436, 694 430, 724 436 C 680 448, 640 478, 624 506 C 646 496, 666 492, 680 494 C 654 516, 624 544, 612 566 C 660 582, 768 546, 850 520 C 874 514, 884 524, 872 540"/>
+  <path id="under" d="M 340 664 C 446 642, 604 618, 714 614"/>
+</svg>
+<script>
+  const seq = [
+    { id:'inner', dur:350 },
+    { id:'main',  dur:1600 },
+    { id:'under', dur:400 },
+  ];
+  function play() {
+    let delay = 0;
+    for (const s of seq) {
+      const p = document.getElementById(s.id);
+      const len = p.getTotalLength();
+      p.style.transition = 'none';
+      p.style.strokeDasharray = len;
+      p.style.strokeDashoffset = len;
+      p.getBoundingClientRect();
+      p.style.transition = `stroke-dashoffset ${s.dur}ms cubic-bezier(0.45,0,0.35,1) ${delay}ms`;
+      p.style.strokeDashoffset = '0';
+      delay += s.dur;
+    }
+  }
+  play();
+  document.body.addEventListener('click', play);
+  document.body.addEventListener('dblclick', () => document.body.classList.toggle('dark'));
+</script>
+</body>
+</html>

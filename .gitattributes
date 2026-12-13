@@ -1,0 +1,17 @@
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.onnx binary
+*.bin binary
+*.zip binary
+*.wav binary
+*.apk binary
+*.jar binary
+
+# Gradle wrapper 必须是 LF，否则 Windows 上跑不动
+*.bat text eol=crlf
+gradlew text eol=lf
