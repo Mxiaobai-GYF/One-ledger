@@ -7,7 +7,7 @@
 <p align="center"><b>说一句话，账就记好了。</b><br/>把 AI 做成主入口的本地记账应用 —— Web / Android 双端。</p>
 
 <p align="center">
-  <a href="https://github.com/Mxiaobai-GYF/One-bookkeeping"><img alt="stars" src="https://img.shields.io/github/stars/Mxiaobai-GYF/One-bookkeeping?style=flat-square&color=5b8ba1"></a>
+  <a href="https://github.com/Mxiaobai-GYF/One-ledger"><img alt="stars" src="https://img.shields.io/github/stars/Mxiaobai-GYF/One-ledger?style=flat-square&color=5b8ba1"></a>
   <img alt="version" src="https://img.shields.io/badge/version-1.0.0-2f6f7e?style=flat-square">
   <img alt="platform" src="https://img.shields.io/badge/platform-Web%20%7C%20Android-5b8ba1?style=flat-square">
   <img alt="AI" src="https://img.shields.io/badge/AI-DeepSeek%20Function%20Calling-8a7fb5?style=flat-square">
@@ -141,8 +141,8 @@ React 18 + Vite 6 ──► 单页前端（无 UI 框架，样式全在 src/styl
 ## 快速开始（网页版）
 
 ```bash
-git clone https://github.com/Mxiaobai-GYF/One-bookkeeping.git
-cd One-bookkeeping
+git clone https://github.com/Mxiaobai-GYF/One-ledger.git
+cd One-ledger
 npm install
 npm run dev            # http://127.0.0.1:5173
 ```
