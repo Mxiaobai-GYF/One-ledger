@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/Mxiaobai-GYF/One-ledger"><img alt="stars" src="https://img.shields.io/github/stars/Mxiaobai-GYF/One-ledger?style=flat-square&color=5b8ba1"></a>
-  <img alt="version" src="https://img.shields.io/badge/version-1.0.0-2f6f7e?style=flat-square">
+  <img alt="version" src="https://img.shields.io/badge/version-1.0.1-2f6f7e?style=flat-square">
   <img alt="platform" src="https://img.shields.io/badge/platform-Web%20%7C%20Android-5b8ba1?style=flat-square">
   <img alt="AI" src="https://img.shields.io/badge/AI-DeepSeek%20Function%20Calling-8a7fb5?style=flat-square">
   <img alt="APK" src="https://img.shields.io/badge/APK-50.9%20MB-b489b3?style=flat-square">
@@ -177,7 +177,7 @@ cd android && gradlew.bat assembleDebug     # 调试包
   powershell -ExecutionPolicy Bypass -File scripts/fetch-vosk-model.ps1
   ```
 
-已发布安装包：去 GitHub Releases（v1.0.0）下载 `OneLedger-1.0.0-release.apk`（51.0 MB，versionCode 3，RSA-4096 正式签名，含离线语音模型，支持 arm64-v8a / armeabi-v7a）。自己构建的产物落在 `builds/`，该目录不提交进仓库。
+已发布安装包：去 GitHub Releases（v1.0.1）下载 `OneLedger-1.0.1-release.apk`（51.0 MB，versionCode 4 / versionName 1.0.1，RSA-4096 正式签名，含离线语音模型，支持 arm64-v8a / armeabi-v7a）。自己构建的产物落在 `builds/`，该目录不提交进仓库。
 
 也可以在 [Releases](https://github.com/Mxiaobai-GYF/One-ledger/releases/latest) 直接下载 APK 与 sha256 校验文件。
 
