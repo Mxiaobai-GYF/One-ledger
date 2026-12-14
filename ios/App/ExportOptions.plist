@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- scripts/build-ios.sh export 会把 __TEAM_ID__ 替换成 $APPLE_TEAM_ID -->
+	<key>teamID</key>
+	<string>__TEAM_ID__</string>
+	<!-- app-store-connect：上传 TestFlight；ad-hoc：指定设备；development：调试机 -->
+	<key>method</key>
+	<string>app-store-connect</string>
+	<key>signingStyle</key>
+	<string>automatic</string>
+	<key>uploadSymbols</key>
+	<true/>
+	<key>compileBitcode</key>
+	<false/>
+	<key>stripSwiftSymbols</key>
+	<true/>
+</dict>
+</plist>

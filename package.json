@@ -9,7 +9,11 @@
     "preview": "vite preview --port 4173 --strictPort",
     "android:sync": "npm run build && cap sync android",
     "android:open": "cap open android",
-    "android:apk": "npm run android:sync && cd android && gradlew.bat assembleDebug"
+    "android:apk": "npm run android:sync && cd android && gradlew.bat assembleDebug",
+    "ios:sync": "npm run build && cap sync ios",
+    "ios:open": "cap open ios",
+    "ios:copy": "npm run build && cap copy ios",
+    "ios:assets": "python scripts/gen-ios-assets.py"
   },
   "dependencies": {
     "@capacitor-community/speech-recognition": "^6.0.1",
@@ -25,8 +29,9 @@
     "sherpa-onnx-node": "^2.0.4"
   },
   "devDependencies": {
+    "@capacitor/ios": "^6.2.4",
     "@vitejs/plugin-react": "^4.3.4",
     "vite": "^6.0.0"
   },
-  "description": "One Ledger —— 本地优先的记账应用（Web + Android）"
+  "description": "One Ledger —— 本地优先的记账应用（Web + Android + iOS）"
 }

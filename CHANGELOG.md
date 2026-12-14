@@ -46,3 +46,14 @@ RSA-4096 正式签名，`debuggable=false`，含内置离线语音模型，支�
 - `server/deepseek-proxy.mjs` 作为 Vite 插件同时提供 `/api/chat`（SSE 流式）和 `/api/asr`。
 - 语音模型不入库，用 `scripts/fetch-vosk-model.ps1` 下载并压平目录结构。
 - 打包产物：release 走 `gradlew.bat assembleRelease`，输出 `android/app/build/outputs/apk/release/app-release.apk`；debug 版在 `.../apk/debug/app-debug.apk`。两者都含离线语音模型。
+
+### iOS 与 PWA（2026-12-14 增补）
+
+同一版本新增 iOS 支持，安卓安装包不受影响（仍是 1.0.0 / versionCode 3）。
+
+- 新增 `ios/` Capacitor 工程：包名 `com.one.ledger`，应用名 `One记账`，最低 iOS 13，版本 1.0.0 / build 3。
+- `Info.plist` 配好麦克风与语音识别用途说明、允许本地网络、`ITSAppUsesNonExemptEncryption = false`。
+- 图标与启动图由 `npm run ios:assets`（`scripts/gen-ios-assets.py`）从 `assets/` 生成，米色 `#F4F2ED` 与网页一致。
+- 语音在 iOS 上使用 Apple 系统识别（Vosk 离线模型仍只在安卓原生实现），无权限或不可用时自然回落。
+- 新增 `scripts/build-ios.sh`（screen / archive / export 三种模式）、`ios/App/ExportOptions.plist` 与 `docs/ios.md`。
+- 新增 PWA：`public/manifest.webmanifest`、`public/sw.js`（导航网络优先、静态资源缓存优先、`/api/` 直连）、多尺寸图标；iPhone Safari「添加到主屏幕」即为全屏离线 App。

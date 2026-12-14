@@ -27,3 +27,10 @@ if (capacitor?.isNativePlatform?.()) {
     .then(({ SplashScreen }) => SplashScreen.hide({ fadeOutDuration: 220 }))
     .catch(() => {})
 }
+// 浏览器安装（PWA）：注册 Service Worker，让「添加到主屏幕」后离线也能打开。
+// 原生壳里不注册——壳子本身已经是离线 App，多一层缓存只会拖慢发版。
+if (!capacitor?.isNativePlatform?.() && 'serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {})
+  })
+}
