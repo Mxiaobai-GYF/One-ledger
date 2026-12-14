@@ -5,6 +5,13 @@
 一个本地优先的记账应用：React 18 + Vite 写页面，数据存在 localStorage；既能当网页用，也能用 Capacitor 打成安卓 APK。
 「问一问」支持接入 DeepSeek，让它基于你的账本回答任意问题，还能直接帮你加、改、删账目。
 
+## 克隆
+
+```bash
+git clone https://github.com/Mxiaobai-GYF/One-bookkeeping.git
+cd One-bookkeeping
+```
+
 ## 运行
 
 ```bash
