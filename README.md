@@ -33,7 +33,7 @@
 | 看账 | 自己翻页面、自己心算 | 问「这个月哪类花得最多」，直接给结论和数字 |
 | 改账 | 找到那笔 → 进详情 → 改 → 返回 | 说「把昨天那笔打车改成 45」，AI 找到那笔并改掉，可撤销 |
 | 输入方式 | 键盘 | 键盘 + 语音（安卓上完全离线） |
-| 模型 | 不可选 | DeepSeek 默认，任何 OpenAI 兼容接口都能换 |
+| 模型 | 不可选 | DeepSeek 默认；换别的 OpenAI 兼容服务改一处配置即可 |
 
 ---
 
@@ -80,7 +80,8 @@ AI：已记一笔：交通 · ¥38.00 · 12-13 20:41
 
 ### 5. 模型可换，没网也能用
 
-设置里填 `baseURL` + Key，可换成 Kimi / 通义 / 本地 Ollama 等任何 OpenAI 兼容服务；不填 Key 时走**本地规则问答**，余额、分类、排行照样能查，只是不会闲聊。
+默认走 DeepSeek 官方接口（地址与模型名写在 `server/deepseek-proxy.mjs` 与 `src/native.js` 里，改一处就能换成 Kimi / 通义 / 本地 Ollama 等任何 OpenAI 兼容服务）。
+不填 Key 时自动退回**本地规则问答**：余额、分类排行、当月支出照样能查，只是不会闲聊。
 
 ---
 
@@ -90,7 +91,7 @@ AI：已记一笔：交通 · ¥38.00 · 12-13 20:41
   <tr>
     <td align="center"><img src="docs/screenshots/phone-13-home-fullwidth.png" width="235"><br/><sub>首页概览</sub></td>
     <td align="center"><img src="docs/screenshots/phone-12-drawer-word.png" width="235"><br/><sub>侧边抽屉</sub></td>
-    <td align="center"><img src="docs/screenshots/phone-14-api-guide.png" width="235"><br/><sub>模型设置</sub></td>
+    <td align="center"><img src="docs/screenshots/phone-14-api-guide.png" width="235"><br/><sub>连接模型</sub></td>
   </tr>
 </table>
 
@@ -130,7 +131,7 @@ React 18 + Vite 6 ──► 单页前端（无 UI 框架，样式全在 src/styl
 | 层 | 选型 |
 | --- | --- |
 | 前端 | React 18、Vite 6、纯 CSS |
-| AI | DeepSeek `deepseek-chat`（Function Calling），OpenAI 兼容可换 |
+| AI | DeepSeek `deepseek-chat`（Function Calling），OpenAI 兼容协议，换服务商改一处 baseURL |
 | 语音（安卓） | Vosk + Kaldi，`vosk-model-small-cn-0.22` |
 | 语音（网页） | sherpa-onnx（可选 whisper.cpp） |
 | 壳 | Capacitor 6、Android SDK 34、JDK 17 |
@@ -148,7 +149,7 @@ npm run dev            # http://127.0.0.1:5173
 
 第一次打开是空账本。想先看界面：首页右上角 `···` → **载入演示数据**（700+ 条两年模拟记录，可随时清空）。
 
-要用 AI，在「设置 → 接入模型」填 Key（或给 dev server 设环境变量 `DEEPSEEK_API_KEY`）。Key 只存本机 localStorage。
+要用 AI，在「设置 → 连接 DeepSeek API」填 Key（或给 dev server 设环境变量 `DEEPSEEK_API_KEY`）。Key 只存本机 localStorage，不填也能用，只是「问一问」退回本地规则回答。
 
 ```bash
 npm run build          # 产出 dist/
