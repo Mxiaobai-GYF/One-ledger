@@ -127,9 +127,6 @@ React 18 + Vite 6 ──► 单页前端（无 UI 框架，样式全在 src/styl
       │      ├── Vosk 离线语音（Java 插件，模型内置 assets）
       │      └── 透明状态栏 + 返回键接管
       │
-      └── iOS：Capacitor 6 壳（工程已生成，需在 macOS 上编译）
-             ├── Apple 系统语音识别（speech-recognition 插件）
-             └── 透明状态栏 + 安全区自适应（env(safe-area-inset-*)）
 ```
 
 | 层 | 选型 |
@@ -138,8 +135,7 @@ React 18 + Vite 6 ──► 单页前端（无 UI 框架，样式全在 src/styl
 | AI | DeepSeek `deepseek-chat`（Function Calling），OpenAI 兼容协议，换服务商改一处 baseURL |
 | 语音（安卓） | Vosk + Kaldi，`vosk-model-small-cn-0.22` |
 | 语音（网页） | sherpa-onnx（可选 whisper.cpp） |
-| 语音（iOS） | Apple Speech（`@capacitor-community/speech-recognition`） |
-| 壳 | Capacitor 6；安卓 SDK 34 + JDK 17，iOS 13+ / Xcode 15 |
+| 壳 | Capacitor 6；安卓 SDK 34 + JDK 17 |
 
 ---
 
@@ -162,33 +158,6 @@ npm run preview        # 预览构建结果
 ```
 
 构建产物可以直接部署到任意静态托管：手机浏览器打开后「添加到主屏幕」就是 App，断网也能记账。
-
-## iOS 版
-
-工程已经生成好（`ios/App/App.xcodeproj`），Windows 上可以同步资源，**编译与签名必须在 macOS + Xcode 上做**。
-
-```bash
-npm run build && npx cap sync ios
-npx cap open ios                    # 在 Xcode 里选设备运行
-scripts/build-ios.sh screen        # 或者用脚本：模拟器包，无需签名
-```
-
-- 应用名 `One记账`（`Info.plist` 的 `CFBundleDisplayName`），包名 `com.one.ledger`，版本 1.0.0 / build 3。
-- 已在 `Info.plist` 写好麦克风与语音识别的用途说明（缺了会闪退）、允许本地网络、关闭加密合规声明。
-- 图标与启动图由 `npm run ios:assets` 从 `assets/` 生成。
-- 语音走 Apple 系统识别（Vosk 离线模型只做了安卓原生实现）。
-- 不想装 Xcode 也能用：网页部署到 HTTPS 后，在 iPhone Safari 里「分享 → 添加到主屏幕」，就是全屏 PWA，离线可记账。
-
-细节、签名与 TestFlight 步骤见 [docs/ios.md](docs/ios.md)。
-
-**要现成的完整包**（Windows 上也能打）：
-
-```powershell
-npm run build; npx cap sync ios
-powershell -ExecutionPolicy Bypass -File scripts/pack-ios.ps1
-```
-
-产物在 `builds/`：`OneLedger-1.0.0-ios-xcode.zip`（Xcode 工程 + 内置 Capacitor 原生源码，Mac 上解压 `bash run.sh` 即 `pod install` + 打开工程，全程不需要 npm）、`OneLedger-1.0.0-web.zip`（直接托管即 PWA）。签名 IPA 只能在 macOS 上产出，原因见 docs。
 
 ## 安卓版
 
@@ -232,9 +201,8 @@ src/                页面与逻辑（App.jsx、api.js、tools.js、voice.js、d
 src/styles.css      全部样式
 server/             Vite 中间件：deepseek-proxy.mjs（/api/chat）、asr.mjs、whisper.mjs
 android/            Capacitor 安卓工程（VoskSpeechPlugin、DeviceSupport、MainActivity）
-ios/                Capacitor iOS 工程（Xcode 项目、Info.plist、图标与启动图）
 public/             PWA 资源（manifest、Service Worker、图标）
-scripts/            build-ios.sh、gen-ios-assets.py、fetch-vosk-model.ps1、fix-hosts-github.ps1
+scripts/            fetch-vosk-model.ps1（拉取离线语音模型）、fix-hosts-github.ps1、cdp.mjs
 docs/screenshots/   界面截图
 assets/             图标与启动图源文件
 ```

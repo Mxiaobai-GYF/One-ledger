@@ -7,12 +7,6 @@
     "allowMixedContent": true,
     "webContentsDebuggingEnabled": true
   },
-  "ios": {
-    "contentInset": "never",
-    "backgroundColor": "#F4F2ED",
-    "preferredContentMode": "mobile",
-    "scheme": "oneledger"
-  },
   "plugins": {
     "SplashScreen": {
       "launchShowDuration": 400,
