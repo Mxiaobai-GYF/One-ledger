@@ -1,6 +1,6 @@
 {
   "appId": "com.one.ledger",
-  "appName": "One记账",
+  "appName": "One Ledger",
   "webDir": "dist",
   "android": {
     "backgroundColor": "#F4F2ED",

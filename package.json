@@ -28,5 +28,5 @@
     "@vitejs/plugin-react": "^4.3.4",
     "vite": "^6.0.0"
   },
-  "description": "One记账 —— 本地优先的记账应用（Web + Android）"
+  "description": "One Ledger —— 本地优先的记账应用（Web + Android）"
 }

@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/icon-rounded.png" width="120" alt="One记账 图标" />
+  <img src="assets/icon-rounded.png" width="120" alt="One Ledger 图标" />
 </p>
 
-<h1 align="center">One记账</h1>
+<h1 align="center">One Ledger</h1>
 
 <p align="center"><b>说一句话，账就记好了。</b><br/>把 AI 做成主入口的本地记账应用 —— Web / Android 双端。</p>
 
@@ -27,7 +27,7 @@
 
 大部分记账 App 把 AI 当成一个附加页；这里反过来——**AI 是记账的主入口**，表单是兜底。
 
-|  | 普通记账 App | One记账 |
+|  | 普通记账 App | One Ledger |
 | --- | --- | --- |
 | 记一笔 | 点「+」→ 选类型 → 选分类 → 输金额 → 选日期 → 保存 | 说「昨天打车 38」，AI 填好全部字段并写入，说错了点撤销 |
 | 看账 | 自己翻页面、自己心算 | 问「这个月哪类花得最多」，直接给结论和数字 |
@@ -174,7 +174,9 @@ cd android && gradlew.bat assembleDebug     # 调试包
   powershell -ExecutionPolicy Bypass -File scripts/fetch-vosk-model.ps1
   ```
 
-已发布安装包：`builds/OneLedger-1.0.0-release.apk`（50.9 MB，versionCode 2，RSA-4096 正式签名，含离线语音模型，支持 arm64-v8a / armeabi-v7a）。
+已发布安装包：`builds/OneLedger-1.0.0-release.apk`（50.9 MB，versionCode 3，RSA-4096 正式签名，含离线语音模型，支持 arm64-v8a / armeabi-v7a）。
+
+> 装到手机后，桌面图标名显示为「One记账」——这是安装包里的 `app_name`，按需求保留；应用内标题、文档与仓库统一叫 One Ledger。
 
 ---
 

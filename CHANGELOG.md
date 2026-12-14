@@ -4,9 +4,12 @@
 
 ## v1.0.0 — 2026-12-14
 
+项目正式更名为 **One Ledger**：网页标题、界面品牌、文档与安装包文件名统一改为 One Ledger；
+手机桌面图标名仍保留「One记账」（`strings.xml` 的 `app_name` 未改），方便已装旧版的用户辨识。
+
 第一个正式版本。网页端与安卓端功能对齐，账本数据只存在本机。
 
-安装包：`builds/OneLedger-1.0.0-release.apk`（50.9 MB，versionCode 2 / versionName 1.0.0，
+安装包：`builds/OneLedger-1.0.0-release.apk`（50.9 MB，versionCode 3 / versionName 1.0.0，
 RSA-4096 正式签名，`debuggable=false`，含内置离线语音模型，支持 arm64-v8a 与 armeabi-v7a）。
 
 ### 记账
@@ -21,7 +24,7 @@ RSA-4096 正式签名，`debuggable=false`，含内置离线语音模型，支�
 ### 问一问（AI）
 
 - 接 DeepSeek，基于当前账本回答「这个月花了多少」「哪类涨得最快」这类问题。
-- 支持直接改账：添加、修改、删除账目都会先给出待确认的变更卡片，确认后落库，可撤销。
+- 支持直接改账：模型调用工具后立刻执行，界面显示这次动了哪几条账，并给一步「撤销」。
 - 支持语音提问：录音 → 本地离线识别 → 自动发送。
 - 走 OpenAI 兼容协议，换服务商只需改 `server/deepseek-proxy.mjs` 与 `src/native.js` 里的接口地址；不填 Key 时退回本地规则问答。
 

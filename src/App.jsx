@@ -503,7 +503,7 @@ export default function App() {
             <div className="drawer__brand">
               <img className="drawer__logo" src="./one.png" alt="" width="40" height="40" />
               <span className="brand-text">
-                <strong>One记账</strong>
+                <strong>One Ledger</strong>
                 <em>{CURRENT_YEAR} 年</em>
               </span>
             </div>
@@ -725,8 +725,8 @@ function Sidebar({ page, onNav, records, onAdd }) {
           <OneMark width={29} stroke={32} ink="currentColor" />
         </span>
         <span className="brand-text">
-          <strong>One</strong>
-          <em>记账 · {CURRENT_YEAR}</em>
+          <strong>One Ledger</strong>
+          <em>{CURRENT_YEAR} 年</em>
         </span>
       </div>
 
@@ -801,7 +801,7 @@ function HomePage({
           <div className="home-brand">
             <img className="home-brand__logo" src="./one.png" alt="" width="34" height="34" />
             <span className="home-brand__text">
-              <strong>One记账</strong>
+              <strong>One Ledger</strong>
               <em>每一笔都有迹可循</em>
             </span>
           </div>
