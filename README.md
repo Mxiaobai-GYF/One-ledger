@@ -176,6 +176,8 @@ cd android && gradlew.bat assembleDebug     # 调试包
 
 已发布安装包：`builds/OneLedger-1.0.0-release.apk`（50.9 MB，versionCode 3，RSA-4096 正式签名，含离线语音模型，支持 arm64-v8a / armeabi-v7a）。
 
+也可以在 [Releases](https://github.com/Mxiaobai-GYF/One-ledger/releases/latest) 直接下载 APK 与 sha256 校验文件。
+
 > 装到手机后，桌面图标名显示为「One记账」——这是安装包里的 `app_name`，按需求保留；应用内标题、文档与仓库统一叫 One Ledger。
 
 ---

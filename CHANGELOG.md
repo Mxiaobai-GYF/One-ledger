@@ -19,7 +19,7 @@ RSA-4096 正式签名，`debuggable=false`，含内置离线语音模型，支�
 - 记账表单：金额、分类、日期、时间、备注；支持编辑与删除。
 - 分类页：支出/收入分栏，自定义分类的增删。
 - 统计页：月份环形占比、分类日曲线、月度趋势。
-- 所有记录存 localStorage（`one-ledger.records.v2`），刷新不丢。
+- 所有记录存 localStorage（`ledger.records.v3`），刷新不丢。
 
 ### 问一问（AI）
 
@@ -45,4 +45,4 @@ RSA-4096 正式签名，`debuggable=false`，含内置离线语音模型，支�
 - Vite 6 + React 18，无 UI 框架，样式全在 `src/styles.css`。
 - `server/deepseek-proxy.mjs` 作为 Vite 插件同时提供 `/api/chat`（SSE 流式）和 `/api/asr`。
 - 语音模型不入库，用 `scripts/fetch-vosk-model.ps1` 下载并压平目录结构。
-- 打包产物：`android/app/build/outputs/apk/debug/app-debug.apk`（约 52MB，含离线语音模型）。
+- 打包产物：release 走 `gradlew.bat assembleRelease`，输出 `android/app/build/outputs/apk/release/app-release.apk`；debug 版在 `.../apk/debug/app-debug.apk`。两者都含离线语音模型。
