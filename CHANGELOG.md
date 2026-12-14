@@ -9,6 +9,9 @@
 
 第一个正式版本。网页端与安卓端功能对齐，账本数据只存在本机。
 
+分发包：`scripts/pack-ios.ps1` 生成 `builds/OneLedger-1.0.0-ios-xcode.zip`（Xcode 工程 + 内置 Capacitor 原生源码，
+Mac 上 `pod install` 即可编译，无需 npm）与 `builds/OneLedger-1.0.0-web.zip`（可直接托管的 PWA）。
+
 安装包：`builds/OneLedger-1.0.0-release.apk`（50.9 MB，versionCode 3 / versionName 1.0.0，
 RSA-4096 正式签名，`debuggable=false`，含内置离线语音模型，支持 arm64-v8a 与 armeabi-v7a）。
 

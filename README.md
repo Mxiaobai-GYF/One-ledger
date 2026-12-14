@@ -181,6 +181,15 @@ scripts/build-ios.sh screen        # 或者用脚本：模拟器包，无需签�
 
 细节、签名与 TestFlight 步骤见 [docs/ios.md](docs/ios.md)。
 
+**要现成的完整包**（Windows 上也能打）：
+
+```powershell
+npm run build; npx cap sync ios
+powershell -ExecutionPolicy Bypass -File scripts/pack-ios.ps1
+```
+
+产物在 `builds/`：`OneLedger-1.0.0-ios-xcode.zip`（Xcode 工程 + 内置 Capacitor 原生源码，Mac 上解压 `bash run.sh` 即 `pod install` + 打开工程，全程不需要 npm）、`OneLedger-1.0.0-web.zip`（直接托管即 PWA）。签名 IPA 只能在 macOS 上产出，原因见 docs。
+
 ## 安卓版
 
 ```bash
