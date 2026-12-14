@@ -45,9 +45,23 @@ npm run build            # 先出网页产物
 npx cap sync android     # 同步进 android/ 壳
 cd android && gradlew.bat assembleDebug
 # 产物：android/app/build/outputs/apk/debug/app-debug.apk
+
+cd android && gradlew.bat assembleRelease
+# 产物：android/app/build/outputs/apk/release/app-release.apk（正式签名版）
 ```
 
-也可以 `npm run android:apk` 一步做完上面三步。
+也可以 `npm run android:apk` 一步做完 debug 包那三步。
+
+正式包用的签名配置在 `android/keystore.properties`（不入库）：
+
+```properties
+storeFile=one-ledger-release.jks
+storePassword=***
+keyAlias=one-ledger
+keyPassword=***
+```
+
+密钥库 `android/one-ledger-release.jks` 请自己留一份备份——**丢了就再也发不了同签名的升级包**，用户只能卸载重装（本地数据会没）。换机器时把这两个文件一起带过去。没有这个文件时 `assembleRelease` 仍能跑，只是产物没签名，装不上。
 
 本机已装好工具链（换机器要重装）：
 
@@ -230,7 +244,14 @@ LICENSE                MIT
 
 ## 获取打好的 APK
 
-`builds/OneLedger-1.0.0-debug.apk`（约 52MB，含离线语音模型）不随仓库上传，构建方式见上面的「安卓版」。
+两个包都不随仓库上传（`builds/` 已忽略），构建方式见上面的「安卓版」：
+
+| 文件 | 说明 |
+| --- | --- |
+| `builds/OneLedger-1.0.0-release.apk` | **正式版**，约 51MB。`android:debuggable=false`，用上面那把自己的密钥签名，`zipalign` 通过，可直接分发/装手机 |
+| `builds/OneLedger-1.0.0-debug.apk` | 调试版，约 52MB。带 `debuggable`，用 Android Debug 证书签名，只适合自己调试（可连 `chrome://inspect`） |
+
+> 两包签名不同，**不能直接覆盖安装**：装正式版前要卸载调试版，卸载会清掉本地账单数据，先导出 CSV 再换。
 自己构建时，如果本地没有语音模型，先跑一次：
 
 ```powershell

@@ -29,3 +29,4 @@ android/capacitor-cordova-android-plugins/build/
 android/app/release/
 *.keystore
 *.jks
+android/keystore.properties
