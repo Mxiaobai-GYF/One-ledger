@@ -19,7 +19,7 @@ export const EXPENSE_CATEGORIES = [
 export const INCOME_CATEGORIES = [
   { id: 'living', name: '生活费', icon: 'living', color: '#C9A0B4' },
   { id: 'knowledge', name: '知识收入', icon: 'knowledge', color: '#9FB6D6' },
-  { id: 'transferIn', name: '转账', icon: 'transfer', color: '#86A9CF' },
+  { id: 'transferIn', name: '转入', icon: 'transfer', color: '#86A9CF' },
 ]
 
 export const CATEGORIES = [
@@ -169,7 +169,7 @@ const DEC_EXPENSE = [
 const DEC_INCOME = [
   rec('i001', '2026-12-05', '09:00', 'living', '生活费', 1200, 'income'),
   rec('i002', '2026-12-08', '20:00', 'knowledge', '稿费', 200, 'income'),
-  rec('i003', '2026-12-10', '15:00', 'transferIn', '转账', 12.39, 'income'),
+  rec('i003', '2026-12-10', '15:00', 'transferIn', '转入', 12.39, 'income'),
 ]
 
 const WEIGHTED = [
@@ -231,7 +231,7 @@ const buildGenerated = (months = []) => {
       out.push(rec(`gk${prefix}`, `${prefix}-18`, '16:20', 'knowledge', '稿费', 120 + month * 10, 'income'))
     }
     if (month % 4 === 0) {
-      out.push(rec(`gt${prefix}`, `${prefix}-22`, '21:10', 'transferIn', '转账', 88, 'income'))
+      out.push(rec(`gt${prefix}`, `${prefix}-22`, '21:10', 'transferIn', '转入', 88, 'income'))
     }
   }
   return out
@@ -466,17 +466,32 @@ const QUESTION_ALIASES = {
   奶茶: 'snack',
   水果: 'fruit',
   工资: 'living',
+  转入: 'transferIn',
 }
 
-export const answerQuestion = (records, question) => {
-  const text = question.trim()
-  const monthPeriod = periodOf('month', TODAY)
-  const monthLabel = monthPeriod.shortLabel.replace('年', ' 年 ').replace('月', ' 月')
-  const monthRecords = inPeriod(records, monthPeriod)
-  const expense = byType(monthRecords, 'expense')
-  const income = byType(monthRecords, 'income')
+// 本地规则问答只认四个时间范围：本月、上个月、今天、昨天。
+// 其它周期（去年、上周、某年某月）必须明说「不支持」，绝不能静默按本月回答。
+const UNSUPPORTED_PERIOD = /(?:去年|前年|明年|上个季度|上季度|本季度|上个礼拜|上星期|上周|本周|这周|20\d{2}\s*年|\d{4}-\d{1,2})/
 
-  if (!text) return '想问点什么？比如「这个月花了多少」「正餐花了多少」。'
+export const answerQuestion = (records, question) => {
+  const text = String(question || '').trim()
+  if (!text) return '想问点什么？比如「这个月花了多少」「上个月正餐花了多少」。'
+
+  if (/上上个月/.test(text) || UNSUPPORTED_PERIOD.test(text)) {
+    return '本地规则问答只支持「本月 / 上个月 / 今天 / 昨天」。要查更早或更细的账，在设置里填上 DeepSeek API Key，用 AI 模式问我。'
+  }
+
+  const lastMonth = /上个月|上月/.test(text)
+  const yesterday = /昨天|昨日/.test(text)
+  const isToday = !yesterday && /今天|今日/.test(text)
+  const byDay = yesterday || isToday
+  const dayValue = yesterday ? addDays(TODAY, -1) : TODAY
+  const monthPeriod = lastMonth ? periodOf('month', addMonths(TODAY, -1)) : periodOf('month', TODAY)
+
+  const scoped = byDay ? records.filter((item) => item.date === dayValue) : inPeriod(records, monthPeriod)
+  const scopeLabel = byDay ? mdLabel(dayValue) : monthPeriod.shortLabel.replace('年', ' 年 ').replace('月', ' 月')
+  const expense = byType(scoped, 'expense')
+  const income = byType(scoped, 'income')
 
   const aliasKey = Object.keys(QUESTION_ALIASES).find((key) => text.includes(key))
   const hitCategory =
@@ -484,38 +499,34 @@ export const answerQuestion = (records, question) => {
     (aliasKey ? CATEGORY_MAP[QUESTION_ALIASES[aliasKey]] : null)
 
   if (hitCategory) {
-    const list = monthRecords.filter((item) => item.cat === hitCategory.id)
-    if (list.length === 0) return `${monthLabel}还没有「${hitCategory.name}」的记录。`
-    return `${monthLabel}「${hitCategory.name}」共 ${list.length} 笔，合计 ¥${money(sum(list))}，占本月支出的 ${formatPercent(
+    const list = scoped.filter((item) => item.cat === hitCategory.id)
+    if (list.length === 0) return `${scopeLabel}还没有「${hitCategory.name}」的记录。`
+    return `${scopeLabel}「${hitCategory.name}」共 ${list.length} 笔，合计 ¥${money(sum(list))}，占同期支出的 ${formatPercent(
       percentOf(sum(list), sum(expense)),
     )}。`
   }
 
   if (/收入|进账/.test(text)) {
-    return `${monthLabel}收入 ¥${money(sum(income))}，共 ${income.length} 笔，最多的一笔是 ¥${money(
+    return `${scopeLabel}收入 ¥${money(sum(income))}，共 ${income.length} 笔，最多的一笔是 ¥${money(
       Math.max(...income.map((item) => item.amount), 0),
-    )}。`
-  }
-
-  if (/今天/.test(text)) {
-    const today = records.filter((item) => item.date === TODAY)
-    return `今天支出 ¥${money(sum(today.filter((item) => item.kind === 'expense')))}，收入 ¥${money(
-      sum(today.filter((item) => item.kind === 'income')),
     )}。`
   }
 
   if (/最多|最高|第一|最大/.test(text)) {
     const cats = categoryTotals(expense)
-    if (cats.length === 0) return `${monthLabel}还没有支出记录。`
+    if (cats.length === 0) return `${scopeLabel}还没有支出记录。`
     const top = cats[0]
-    return `${monthLabel}花得最多的是「${categoryOf(top.id).name}」，¥${money(top.amount)}，共 ${top.count} 笔。`
+    return `${scopeLabel}花得最多的是「${categoryOf(top.id).name}」，¥${money(top.amount)}，共 ${top.count} 笔。`
   }
 
   if (/日均|平均/.test(text)) {
-    return `${monthLabel}日均支出 ¥${money(round2(sum(expense) / elapsedDivisor(monthPeriod)))}（已记录 ${elapsedDivisor(monthPeriod)} 天）。`
+    if (byDay) return `${scopeLabel}只有一天，算不出日均；换个问法，比如「这个月日均支出」。`
+    return `${scopeLabel}日均支出 ¥${money(round2(sum(expense) / elapsedDivisor(monthPeriod)))}（按 ${elapsedDivisor(
+      monthPeriod,
+    )} 天算）。`
   }
 
-  return `${monthLabel}支出 ¥${money(sum(expense))}，收入 ¥${money(sum(income))}，结余 ¥${money(
+  return `${scopeLabel}支出 ¥${money(sum(expense))}，收入 ¥${money(sum(income))}，结余 ¥${money(
     round2(sum(income) - sum(expense)),
   )}。想细看某个分类可以直接问我，比如「零食花了多少」。`
 }

@@ -9,19 +9,19 @@
 
 第一个正式版本。网页端与安卓端功能对齐，账本数据只存在本机。
 
-Web 分发包：`builds/OneLedger-1.0.0-web.zip`，丢到任意 HTTPS 静态托管即 PWA。
+Web 分发包：Release 附带的 `OneLedger-1.0.0-web.zip`，丢到任意 HTTPS 静态托管即 PWA。
 iOS 端不再提供（需 macOS + Xcode 签名，维护成本高于收益），工程与脚本已从仓库移除。
 
-安装包：`builds/OneLedger-1.0.0-release.apk`（50.9 MB，versionCode 3 / versionName 1.0.0，
+安装包：Release 附带的 `OneLedger-1.0.0-release.apk`（50.9 MB，versionCode 3 / versionName 1.0.0，
 RSA-4096 正式签名，`debuggable=false`，含内置离线语音模型，支持 arm64-v8a 与 armeabi-v7a）。
 
 ### 记账
 
-- 首页概览：月份切换、收支/结余、支出排行、近半年柱状图、最近记录、分类占比环图。
+- 首页概览：AI 洞察、本月总支出与较上月、今日收支、日均、近 14 天收支柱、本月按天账单。
 - 账单页：按天分组、同一天内按时间排序、点整条卡片打开明细。
 - 记账表单：金额、分类、日期、时间、备注；支持编辑与删除。
-- 分类页：支出/收入分栏，自定义分类的增删。
-- 统计页：月份环形占比、分类日曲线、月度趋势。
+- 分类页：内置 15 个分类（支出 12 / 收入 3），当前不支持自定义增删；点分类看本月该分类支出。
+- 统计页：月度收支趋势曲线、分类占比环图（点扇区高亮）、分类排行。
 - 所有记录存 localStorage（`ledger.records.v3`），刷新不丢。
 
 ### 问一问（AI）
@@ -34,7 +34,7 @@ RSA-4096 正式签名，`debuggable=false`，含内置离线语音模型，支�
 ### 语音
 
 - 网页端：浏览器录音，WAV 编码后交给本机服务识别（sherpa-onnx / 可选 whisper.cpp）。
-- 安卓端：内置 Vosk 中文小模型，装好后首次启动在后台解压（约 40MB，15 秒左右），之后完全离线；解压失败或架构不支持时自动回落到系统语音识别。
+- 安卓端：内置 Vosk 中文小模型，以 `assets/vosk-model.zip` 打进 APK；首次启动在后台解压到应用私有目录（进度可读，解压后校验关键文件），之后完全离线；解压失败或架构不支持时自动回落到系统语音识别。
 
 ### 安卓
 
@@ -47,16 +47,9 @@ RSA-4096 正式签名，`debuggable=false`，含内置离线语音模型，支�
 
 - Vite 6 + React 18，无 UI 框架，样式全在 `src/styles.css`。
 - `server/deepseek-proxy.mjs` 作为 Vite 插件同时提供 `/api/chat`（SSE 流式）和 `/api/asr`。
-- 语音模型不入库，用 `scripts/fetch-vosk-model.ps1` 下载并压平目录结构。
+- 离线语音模型不入库，用 `scripts/fetch-vosk-model.ps1` 下载；构建时由 `android/app/build.gradle` 打包进 APK。
 - 打包产物：release 走 `gradlew.bat assembleRelease`，输出 `android/app/build/outputs/apk/release/app-release.apk`；debug 版在 `.../apk/debug/app-debug.apk`。两者都含离线语音模型。
 
-### iOS 与 PWA（2026-12-14 增补）
+### PWA
 
-同一版本新增 iOS 支持，安卓安装包不受影响（仍是 1.0.0 / versionCode 3）。
-
-- 新增 `ios/` Capacitor 工程：包名 `com.one.ledger`，应用名 `One记账`，最低 iOS 13，版本 1.0.0 / build 3。
-- `Info.plist` 配好麦克风与语音识别用途说明、允许本地网络、`ITSAppUsesNonExemptEncryption = false`。
-- 图标与启动图由 `npm run ios:assets`（`scripts/gen-ios-assets.py`）从 `assets/` 生成，米色 `#F4F2ED` 与网页一致。
-- 语音在 iOS 上使用 Apple 系统识别（Vosk 离线模型仍只在安卓原生实现），无权限或不可用时自然回落。
-- 新增 `scripts/build-ios.sh`（screen / archive / export 三种模式）、`ios/App/ExportOptions.plist` 与 `docs/ios.md`。
-- 新增 PWA：`public/manifest.webmanifest`、`public/sw.js`（导航网络优先、静态资源缓存优先、`/api/` 直连）、多尺寸图标；iPhone Safari「添加到主屏幕」即为全屏离线 App。
+- `public/manifest.webmanifest`、`public/sw.js`（导航网络优先、静态资源缓存优先、`/api/` 直连）、多尺寸图标；iPhone Safari「添加到主屏幕」即为全屏离线 App。

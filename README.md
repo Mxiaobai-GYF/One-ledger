@@ -43,7 +43,7 @@
 
 ### 1. Function Calling：让模型「动手」而不是「动嘴」
 
-内置 7 个工具，模型改账只能走这里，且每个调用都要过一遍 `runTool` 的参数校验（金额必须为正、分类必须在账本里存在、日期必须是 `YYYY-MM-DD`）：
+内置 7 个工具，模型改账只能走这里，且每个调用都要过一遍 `runTool` 的参数校验（金额必须为正；分类必须在账本里存在，对不上就报错让模型重来；日期必须是真实存在的 `YYYY-MM-DD`，`2026-02-31` 会被直接拒绝）：
 
 | 工具 | 作用 |
 | --- | --- |
@@ -71,7 +71,7 @@ AI：已记一笔：交通 · ¥38.00 · 12-13 20:41
 
 ### 3. 账本摘要进上下文，数字都有出处
 
-每次提问前，把当前账本压成模型能读的文本：按月收支汇总、分类排行、逐条明细（演示数据 700+ 条 / 约 1.5 万 token）。所以「上周吃饭花了多少」这种要真算的问题它答得出来，而不是编。
+每次提问前，把当前账本压成模型能读的文本：按月收支汇总、分类排行、逐条明细（演示数据 765 条 / 约 1.1 万 token）。所以「上周吃饭花了多少」这种要真算的问题它答得出来，而不是编。
 
 ### 4. 语音提问
 
@@ -81,7 +81,7 @@ AI：已记一笔：交通 · ¥38.00 · 12-13 20:41
 ### 5. 模型可换，没网也能用
 
 默认走 DeepSeek 官方接口（地址与模型名写在 `server/deepseek-proxy.mjs` 与 `src/native.js` 里，改一处就能换成 Kimi / 通义 / 本地 Ollama 等任何 OpenAI 兼容服务）。
-不填 Key 时自动退回**本地规则问答**：余额、分类排行、当月支出照样能查，只是不会闲聊。
+不填 Key 时自动退回**本地规则问答**：支持「本月 / 上个月 / 今天 / 昨天」四个时间范围，能回答收支结余、单个分类、最大开销、日均；问其它周期会明确说「本地只支持这四个范围」，不会拿本月数字糊弄你。
 
 ---
 
@@ -104,11 +104,11 @@ AI：已记一笔：交通 · ¥38.00 · 12-13 20:41
 
 ## 记账本身也不糊弄
 
-- **首页**：月份切换、收支与结余、支出排行、近半年柱状图、最近记录、分类占比环图。
+- **首页**：AI 洞察、本月总支出与较上月、今日收支、日均、近 14 天收支柱、本月按天账单。
 - **账单**：按天分组、组内按时间排序，点整条卡片开明细。
-- **统计**：月度分类环图、分类日曲线、月度趋势。
-- **分类**：支出 / 收入分栏，自定义分类增删。
-- **数据**：全部存 localStorage（`one-ledger.records.v2`），刷新不丢；支持 CSV 导出、清空。
+- **统计**：月度收支趋势曲线、分类占比环图（点扇区高亮）、分类排行。
+- **分类**：内置 15 个分类（支出 12 / 收入 3），点分类看本月该分类支出；当前不支持自定义增删。
+- **数据**：全部存 localStorage（`ledger.records.v3`），刷新不丢；可清空或载入演示数据（当前版本没有 CSV 导出）。
 - **适配**：手机（底部标签 + 抽屉 + 悬浮胶囊）、平板、桌面三档布局；`env(safe-area-inset-*)` 加原生注入的状态栏高度，不写死任何机型比例。
 - **状态栏**：透明 + 边到边，`onCreate` / `onResume` / `onWindowFocusChanged` 三处强制，从后台回来不会变回实色块。
 
@@ -148,7 +148,7 @@ npm install
 npm run dev            # http://127.0.0.1:5173
 ```
 
-第一次打开是空账本。想先看界面：首页右上角 `···` → **载入演示数据**（700+ 条两年模拟记录，可随时清空）。
+第一次打开是空账本。想先看界面：首页右上角 `···` → **载入演示数据**（765 条、覆盖 12 个月的模拟记录，可随时清空）。
 
 要用 AI，在「设置 → 连接 DeepSeek API」填 Key（或给 dev server 设环境变量 `DEEPSEEK_API_KEY`）。Key 只存本机 localStorage，不填也能用，只是「问一问」退回本地规则回答。
 
@@ -177,7 +177,7 @@ cd android && gradlew.bat assembleDebug     # 调试包
   powershell -ExecutionPolicy Bypass -File scripts/fetch-vosk-model.ps1
   ```
 
-已发布安装包：`builds/OneLedger-1.0.0-release.apk`（50.9 MB，versionCode 3，RSA-4096 正式签名，含离线语音模型，支持 arm64-v8a / armeabi-v7a）。
+已发布安装包：去 GitHub Releases（v1.0.0）下载 `OneLedger-1.0.0-release.apk`（50.9 MB，versionCode 3，RSA-4096 正式签名，含离线语音模型，支持 arm64-v8a / armeabi-v7a）。自己构建的产物落在 `builds/`，该目录不提交进仓库。
 
 也可以在 [Releases](https://github.com/Mxiaobai-GYF/One-ledger/releases/latest) 直接下载 APK 与 sha256 校验文件。
 
@@ -197,7 +197,8 @@ cd android && gradlew.bat assembleDebug     # 调试包
 ## 目录结构
 
 ```
-src/                页面与逻辑（App.jsx、api.js、tools.js、voice.js、data.js）
+src/                页面与逻辑：App.jsx、api.js、data.js、tools.js、voice.js、words.js、
+                    endpoints.js、icons.jsx、native.js、splash.jsx、main.jsx
 src/styles.css      全部样式
 server/             Vite 中间件：deepseek-proxy.mjs（/api/chat）、asr.mjs、whisper.mjs
 android/            Capacitor 安卓工程（VoskSpeechPlugin、DeviceSupport、MainActivity）

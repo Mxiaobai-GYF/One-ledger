@@ -82,14 +82,14 @@ export const buildDataset = (records, today) => {
     lines.push(`## ${key}${key === monthKey ? '（本月）' : ''}`)
     rows.forEach((item) => {
       const note = item.note && item.note !== categoryOf(item.cat).name ? ` ${item.note}` : ''
-      lines.push(`${item.date.slice(5)} ${item.time} ${item.type === 'income' ? '收入' : '支出'} ${categoryOf(item.cat).name} ${money2(item.amount)}${note}`)
+      lines.push(`${item.date.slice(5)} ${item.time} ${item.kind === 'income' ? '收入' : '支出'} ${categoryOf(item.cat).name} ${money2(item.amount)}${note}`)
     })
   })
 
   return lines.join('\n')
 }
 
-export const buildSystemPrompt = (dataset) => `你是「大肥鱼记账」里的记账助手，既能查账，也能直接改账本（你有工具权限）。
+export const buildSystemPrompt = (dataset) => `你是「One Ledger」里的记账助手，既能查账，也能直接改账本（你有工具权限）。
 
 回答规则：
 1. 只回答与这份账本、记账、消费习惯有关的问题；无关问题礼貌拒绝。
@@ -101,7 +101,7 @@ export const buildSystemPrompt = (dataset) => `你是「大肥鱼记账」里的
 
 改账规则（你能调用下面的函数，调用后账本会立刻变）：
 7. 只有用户明确要求改账时才调用工具：说「记一笔/帮我记/加上」才 add_record，说「删掉/去掉/撤销」才删除，说「改成」才 update_record。用户只是在聊天或提问时，绝对不要动账本。
-8. 金额和分类必须来自用户这句话；分类不在账本分类表里就用最接近的，并且如实告诉用户你归到了哪一类。
+8. 金额和分类必须来自用户这句话；分类只能用上面「分类：」清单里的名字，不确定就先问用户是哪一类，不要自己凑近似名。
 9. 删改具体某一笔之前，先用 query_records 拿到 id 和明细，再 delete_records / update_record，不要凭印象猜 id。
 10. 用户没说日期时间，就用「今天」和当前时间，不要自己编别的日期。
 11. 破坏性操作（wipe_month 清空某月、reset_demo_data 重置）只有用户明确说了才执行；执行前一句确认性的话即可，不要反复追问。

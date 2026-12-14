@@ -127,6 +127,8 @@ const ALIASES = {
   工资: 'living',
 }
 
+// 只认「精确分类名 / 分类 id / 别名」三种，模糊近似一律不猜：
+// 记账写错分类比报错更麻烦，宁可让模型回头问用户。
 const resolveCategory = (input) => {
   if (!input) return null
   const name = String(input).trim()
@@ -136,8 +138,28 @@ const resolveCategory = (input) => {
   if (byId) return byId
   const byAlias = ALIASES[name]
   if (byAlias) return CATEGORY_MAP[byAlias]
-  const byPart = CATEGORIES.find((item) => name.includes(item.name) || item.name.includes(name))
-  return byPart || null
+  return null
+}
+
+// 失败时给模型一点线索：哪几个分类名字像，但不替它做决定
+const categoryHint = (input) => {
+  const name = String(input || '').trim()
+  if (!name) return ''
+  const near = CATEGORIES.filter((item) => name.includes(item.name) || item.name.includes(name)).map((item) => item.name)
+  return near.length ? `；最接近的是「${near.join('、')}」，请确认后用确切分类名` : ''
+}
+
+const isRealDate = (value) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const [year, month, day] = value.split('-').map(Number)
+  const date = new Date(year, month - 1, day)
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+}
+
+const isRealTime = (value) => {
+  if (!/^\d{2}:\d{2}$/.test(value)) return false
+  const [hour, minute] = value.split(':').map(Number)
+  return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59
 }
 
 const pad2 = (value) => String(value).padStart(2, '0')
@@ -173,12 +195,20 @@ export const runTool = (name, args, records) => {
       const amount = Number(args.amount)
       if (!Number.isFinite(amount) || amount <= 0) return fail('金额不合法，add_record 失败')
       const cat = resolveCategory(args.category)
-      if (!cat) return fail(`没有「${args.category}」这个分类，add_record 失败`)
+      if (!cat) return fail(`没有「${args.category}」这个分类${categoryHint(args.category)}，add_record 失败`)
+      const rawDate = String(args.date || '').trim()
+      if (rawDate && !isRealDate(rawDate)) {
+        return fail(`日期「${rawDate}」不合法：需要 YYYY-MM-DD 且日历上真实存在（如 2026-02-31 不存在），add_record 失败`)
+      }
+      const rawTime = String(args.time || '').trim()
+      if (rawTime && !isRealTime(rawTime)) {
+        return fail(`时间「${rawTime}」不合法：需要 HH:mm（00:00–23:59），add_record 失败`)
+      }
       const type = args.type === 'income' ? 'income' : 'expense'
       const record = {
         id: newId(),
-        date: /^\d{4}-\d{2}-\d{2}$/.test(args.date || '') ? args.date : todayOf(),
-        time: /^\d{2}:\d{2}$/.test(args.time || '') ? args.time : timeOf(),
+        date: rawDate || todayOf(),
+        time: rawTime || timeOf(),
         cat: cat.id,
         note: String(args.note || '').trim(),
         amount: Math.round(amount * 100) / 100,
@@ -205,12 +235,20 @@ export const runTool = (name, args, records) => {
       }
       if (args.category) {
         const cat = resolveCategory(args.category)
-        if (!cat) return fail(`没有「${args.category}」这个分类`)
+        if (!cat) return fail(`没有「${args.category}」这个分类${categoryHint(args.category)}`)
         patch.cat = cat.id
       }
       if (args.type) patch.kind = args.type === 'income' ? 'income' : 'expense'
-      if (args.date && /^\d{4}-\d{2}-\d{2}$/.test(args.date)) patch.date = args.date
-      if (args.time && /^\d{2}:\d{2}$/.test(args.time)) patch.time = args.time
+      const rawDate = String(args.date ?? '').trim()
+      if (rawDate) {
+        if (!isRealDate(rawDate)) return fail(`日期「${rawDate}」不合法：需要 YYYY-MM-DD 且日历上真实存在`)
+        patch.date = rawDate
+      }
+      const rawTime = String(args.time ?? '').trim()
+      if (rawTime) {
+        if (!isRealTime(rawTime)) return fail(`时间「${rawTime}」不合法：需要 HH:mm（00:00–23:59）`)
+        patch.time = rawTime
+      }
       if (args.note !== undefined) patch.note = String(args.note).trim()
       const next = records.map((item) => (item.id === target.id ? patch : item))
       return {
@@ -253,7 +291,7 @@ export const runTool = (name, args, records) => {
 
     if (name === 'query_records') {
       const cat = args.category ? resolveCategory(args.category) : null
-      if (args.category && !cat) return fail(`没有「${args.category}」这个分类`)
+      if (args.category && !cat) return fail(`没有「${args.category}」这个分类${categoryHint(args.category)}`)
       const limit = Math.max(1, Math.min(100, Number(args.limit) || 30))
       const rows = records
         .filter((item) => {
