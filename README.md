@@ -177,7 +177,7 @@ cd android && gradlew.bat assembleDebug     # 调试包
   powershell -ExecutionPolicy Bypass -File scripts/fetch-vosk-model.ps1
   ```
 
-已发布安装包：去 GitHub Releases（v1.0.0）下载 `OneLedger-1.0.0-release.apk`（50.9 MB，versionCode 3，RSA-4096 正式签名，含离线语音模型，支持 arm64-v8a / armeabi-v7a）。自己构建的产物落在 `builds/`，该目录不提交进仓库。
+已发布安装包：去 GitHub Releases（v1.0.0）下载 `OneLedger-1.0.0-release.apk`（51.0 MB，versionCode 3，RSA-4096 正式签名，含离线语音模型，支持 arm64-v8a / armeabi-v7a）。自己构建的产物落在 `builds/`，该目录不提交进仓库。
 
 也可以在 [Releases](https://github.com/Mxiaobai-GYF/One-ledger/releases/latest) 直接下载 APK 与 sha256 校验文件。
 

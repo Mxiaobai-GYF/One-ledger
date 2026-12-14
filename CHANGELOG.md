@@ -12,7 +12,7 @@
 Web 分发包：Release 附带的 `OneLedger-1.0.0-web.zip`，丢到任意 HTTPS 静态托管即 PWA。
 iOS 端不再提供（需 macOS + Xcode 签名，维护成本高于收益），工程与脚本已从仓库移除。
 
-安装包：Release 附带的 `OneLedger-1.0.0-release.apk`（50.9 MB，versionCode 3 / versionName 1.0.0，
+安装包：Release 附带的 `OneLedger-1.0.0-release.apk`（51.0 MB，versionCode 3 / versionName 1.0.0，
 RSA-4096 正式签名，`debuggable=false`，含内置离线语音模型，支持 arm64-v8a 与 armeabi-v7a）。
 
 ### 记账
