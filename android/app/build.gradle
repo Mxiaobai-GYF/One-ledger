@@ -30,8 +30,8 @@ android {
         applicationId "com.one.ledger"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.0.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         // 只打真机用得到的架构，别把 mips/x86 的 jna 一起塞进去
         ndk {

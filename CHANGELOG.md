@@ -6,6 +6,9 @@
 
 第一个正式版本。网页端与安卓端功能对齐，账本数据只存在本机。
 
+安装包：`builds/OneLedger-1.0.0-release.apk`（50.9 MB，versionCode 2 / versionName 1.0.0，
+RSA-4096 正式签名，`debuggable=false`，含内置离线语音模型，支持 arm64-v8a 与 armeabi-v7a）。
+
 ### 记账
 
 - 首页概览：月份切换、收支/结余、支出排行、近半年柱状图、最近记录、分类占比环图。
