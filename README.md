@@ -1,5 +1,7 @@
 # One记账
 
+> 当前版本 **v1.0.0**（2026-12-14）｜更新日志见 [CHANGELOG.md](CHANGELOG.md)｜[MIT License](LICENSE)
+
 一个本地优先的记账应用：React 18 + Vite 写页面，数据存在 localStorage；既能当网页用，也能用 Capacitor 打成安卓 APK。
 「问一问」支持接入 DeepSeek，让它基于你的账本回答任意问题，还能直接帮你加、改、删账目。
 
@@ -204,18 +206,31 @@ assets/
   reference/           设计参考图（记账主页面 / 明细 / 统计 / 配色）
 docs/
   记账APP开发规格.md   交互与视觉规格
-  screenshots/         开发过程截图（首页 / 统计 / 表单 / 语音 / 开屏…）
+  screenshots/         正式截图（首页 / 统计 / 问一问 / 抽屉）
+  screenshots/_archive 开发过程截图（不入库）
 scripts/
-  cdp.mjs              极简 CDP 驱动：node scripts/cdp.mjs <端口> <步骤.json>
-tools/asr/             本地语音模型（254MB，不入库）
+  cdp.mjs                     极简 CDP 驱动：node scripts/cdp.mjs <端口> <步骤.json>
+  fetch-vosk-model.ps1        下载并压平安卓离线语音模型
+tools/asr/             本地开发用的语音模型（254MB，不入库）
 android/               Capacitor 安卓工程（图标、启动图、Manifest 都在这里）
 capacitor.config.json  壳配置：appId / 应用名 / 主题色
 assets/icon.png        应用图标源图（1024）
 assets/splash.png      启动图源图（2732）
-builds/                打好的 APK
+builds/                打好的 APK（不入库，见下）
+CHANGELOG.md           版本记录
+LICENSE                MIT
 ```
 
-`.gitignore` 已忽略 `node_modules/`、`dist/`、`.npm-cache/`、`.tmp/`、`.env.local`、`tools/asr/`（模型太大，自己下载）、`android/.gradle/`、`android/app/build/`、`android/local.properties` 和 `builds/`。
+## 获取打好的 APK
+
+`builds/OneLedger-1.0.0-debug.apk`（约 52MB，含离线语音模型）不随仓库上传，构建方式见上面的「安卓版」。
+自己构建时，如果本地没有语音模型，先跑一次：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/fetch-vosk-model.ps1
+```
+
+`.gitignore` 已忽略 `node_modules/`、`dist/`、`.npm-cache/`、`.tmp/`、`.shots/`、`.env*`、`tools/asr/` 与 `android/app/src/main/assets/vosk-model.zip`（模型太大，用 `scripts/fetch-vosk-model.ps1` 下载）、`android/.gradle/`、`android/app/build/`、`android/local.properties`、`builds/`（APK）、`docs/screenshots/_archive/` 和签名文件。
 
 ## 状态栏为什么是透明的
 
