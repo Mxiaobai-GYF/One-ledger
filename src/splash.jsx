@@ -6,6 +6,8 @@
  * 这里用 pathLength="1" + stroke-dasharray 归一化，省掉 JS 量长度。
  */
 
+import React, { useRef } from 'react'
+
 const PATHS = [
   { id: 'splash-inner', d: 'M 312 408 C 278 446, 240 512, 230 570', dur: 350, delay: 0 },
   {
@@ -42,10 +44,28 @@ export function OneMark({ width = 96, className = '', stroke = 9, ink = 'current
   )
 }
 
-/** 开屏动画：三条路径描完后向上淡出 */
-export default function Splash({ phase = 'in' }) {
+/** 开屏动画：三条路径描完后向上淡出；播放中任意位置连点两下，整层平滑渐隐 */
+export default function Splash({ phase = 'in', onSkip }) {
+  const lastTapRef = useRef(0)
+
+  const handlePointerDown = (event) => {
+    if (phase !== 'in') return
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    const now = performance.now()
+    if (lastTapRef.current && now - lastTapRef.current <= 420) {
+      lastTapRef.current = 0
+      onSkip?.()
+      return
+    }
+    lastTapRef.current = now
+  }
+
   return (
-    <div className={`splash${phase === 'out' ? ' is-done' : ''}`} aria-hidden="true">
+    <div
+      className={`splash${phase === 'out' ? ' is-done' : ''}`}
+      aria-hidden="true"
+      onPointerDown={handlePointerDown}
+    >
       <svg className="splash__mark" viewBox="160 280 760 420" fill="none">
         {PATHS.map((path) => (
           <path
@@ -58,6 +78,7 @@ export default function Splash({ phase = 'in' }) {
         ))}
       </svg>
       <span className="splash__word">记账 · 让每一笔都有迹可循</span>
+      <span className="splash__skip">连点两下 · 跳过</span>
     </div>
   )
 }

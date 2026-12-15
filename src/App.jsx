@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from './icons.jsx'
 import Splash, { OneMark } from './splash.jsx'
+import RollingMoney from './RollingNumber.jsx'
+import DateTimePicker from './DateTimePicker.jsx'
 import { TOOLS, runTool } from './tools.js'
 import { asrStatus, normalizeVoice, startRecording, transcribeAudio } from './voice.js'
 import {
@@ -389,6 +391,11 @@ export default function App() {
     setSplash('in')
   }
 
+  // 开屏播到一半连点两下：进入与自然结束相同的渐隐分支，不硬切、不闪屏
+  const skipSplash = useCallback(() => {
+    setSplash((current) => (current === 'in' ? 'out' : current))
+  }, [])
+
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(records))
@@ -476,7 +483,7 @@ export default function App() {
 
   return (
     <div className={`shell shell--dock-${dockSide}`}>
-      {splash !== 'off' && <Splash key={splashKey} phase={splash} />}
+      {splash !== 'off' && <Splash key={splashKey} phase={splash} onSkip={skipSplash} />}
       {/* 透明状态栏下的一层柔化，保证内容滚到底下时时钟依然看得清 */}
       <div className="status-scrim" aria-hidden="true" />
 
@@ -746,7 +753,9 @@ function Sidebar({ page, onNav, records, onAdd }) {
 
       <div className="side-summary">
         <p className="side-summary__label">{month.label}结余</p>
-        <p className="side-summary__value">¥{money(round2(income - expense))}</p>
+        <p className="side-summary__value">
+          <RollingMoney value={round2(income - expense)} prefix="¥" label="结余" />
+        </p>
         <div className="side-summary__row">
           <span>支出 ¥{money(expense)}</span>
           <span>收入 ¥{money(income)}</span>
@@ -875,18 +884,20 @@ function HomePage({
           </div>
           <p className="hero-amount">
             <span className="hero-amount__unit">¥</span>
-            {money(total)}
+            <RollingMoney value={total} prefix="" label={`${period.label}总支出`} />
           </p>
           <div className="today-row">
             <div>
               <span>今日支出</span>
               <strong className={todayExpense > 0 ? 'neg' : ''}>
-                {todayExpense > 0 ? '-' : ''}¥{money(todayExpense)}
+                <RollingMoney value={todayExpense} prefix={`${todayExpense > 0 ? '-' : ''}¥`} label="今日支出" />
               </strong>
             </div>
             <div>
               <span>今日收入</span>
-              <strong className="pos">¥{money(todayIncome)}</strong>
+              <strong className="pos">
+                <RollingMoney value={todayIncome} prefix="¥" label="今日收入" />
+              </strong>
             </div>
           </div>
         </div>
@@ -897,7 +908,9 @@ function HomePage({
             <span className="chip-soft">{elapsedDivisor(period)} 天</span>
           </div>
           <div className="avg-row">
-            <p className="avg-amount">¥{money(avg)}</p>
+            <p className="avg-amount">
+              <RollingMoney value={avg} prefix="¥" label={`${period.label}日均支出`} />
+            </p>
             <MiniBars bars={miniBars} max={miniMax} />
           </div>
           <p className="card__foot">
@@ -1186,7 +1199,7 @@ function LedgerPage({
           </p>
           <p className="summary-amount">
             <span>¥</span>
-            {money(total)}
+            <RollingMoney value={total} prefix="" label={`${period.shortLabel}${type === 'expense' ? '总支出' : '总收入'}`} />
           </p>
           <p className="summary-sub">{scoped.length} 条记账</p>
         </div>
@@ -1224,11 +1237,11 @@ function LedgerPage({
               <div className="trend__metrics">
                 <div>
                   <span>{avgLabel}</span>
-                  <strong>¥{money(avg)}</strong>
+                  <strong><RollingMoney value={avg} prefix="¥" label={avgLabel} /></strong>
                 </div>
                 <div>
                   <span>{peakLabel}</span>
-                  <strong>¥{money(peakBar.amount)}</strong>
+                  <strong><RollingMoney value={peakBar.amount} prefix="¥" label={peakLabel} /></strong>
                 </div>
               </div>
             </div>
@@ -1671,6 +1684,7 @@ function FormDrawer({ record, records, onClose, onSave, onDelete }) {
   const [note, setNote] = useState(record ? record.note : '')
   const [keypad, setKeypad] = useState(true)
   const [error, setError] = useState('')
+  const [picker, setPicker] = useState(null)
 
   const list = kind === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES
 
@@ -1774,14 +1788,24 @@ function FormDrawer({ record, records, onClose, onSave, onDelete }) {
         {error && <p className="form-error">{error}</p>}
 
         <div className="form-chips">
-          <label className="chip">
+          <button
+            type="button"
+            className={`chip chip--pick${picker === 'date' ? ' is-open' : ''}`}
+            onClick={() => setPicker('date')}
+            aria-label={`选择日期，当前 ${date}`}
+          >
             <Icon name="calendar" size={14} />
-            <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
-          </label>
-          <label className="chip">
+            <span>{date.replace(/-/g, '.')}</span>
+          </button>
+          <button
+            type="button"
+            className={`chip chip--pick${picker === 'time' ? ' is-open' : ''}`}
+            onClick={() => setPicker('time')}
+            aria-label={`选择时间，当前 ${time}`}
+          >
             <Icon name="clock" size={14} />
-            <input type="time" value={time} onChange={(event) => setTime(event.target.value)} />
-          </label>
+            <span>{time}</span>
+          </button>
           <label className="chip chip--note">
             <Icon name="doc" size={14} />
             <input
@@ -1828,6 +1852,19 @@ function FormDrawer({ record, records, onClose, onSave, onDelete }) {
           ))}
         </div>
       </aside>
+      {picker && (
+        <DateTimePicker
+          mode={picker}
+          date={date}
+          time={time}
+          onClose={() => setPicker(null)}
+          onApply={(nextDate, nextTime) => {
+            setDate(nextDate)
+            setTime(nextTime)
+            setPicker(null)
+          }}
+        />
+      )}
     </div>
   )
 }

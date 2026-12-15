@@ -8,10 +8,10 @@
 
 <p align="center">
   <a href="https://github.com/Mxiaobai-GYF/One-ledger"><img alt="stars" src="https://img.shields.io/github/stars/Mxiaobai-GYF/One-ledger?style=flat-square&color=5b8ba1"></a>
-  <img alt="version" src="https://img.shields.io/badge/version-1.0.1-2f6f7e?style=flat-square">
+  <img alt="version" src="https://img.shields.io/badge/version-1.0.2-2f6f7e?style=flat-square">
   <img alt="platform" src="https://img.shields.io/badge/platform-Web%20%7C%20Android-5b8ba1?style=flat-square">
   <img alt="AI" src="https://img.shields.io/badge/AI-DeepSeek%20Function%20Calling-8a7fb5?style=flat-square">
-  <img alt="APK" src="https://img.shields.io/badge/APK-50.9%20MB-b489b3?style=flat-square">
+  <img alt="APK" src="https://img.shields.io/badge/APK-51.0%20MB-b489b3?style=flat-square">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-9aa7ae?style=flat-square">
 </p>
 
@@ -111,6 +111,7 @@ AI：已记一笔：交通 · ¥38.00 · 12-13 20:41
 - **数据**：全部存 localStorage（`ledger.records.v3`），刷新不丢；可清空或载入演示数据（当前版本没有 CSV 导出）。
 - **适配**：手机（底部标签 + 抽屉 + 悬浮胶囊）、平板、桌面三档布局；`env(safe-area-inset-*)` 加原生注入的状态栏高度，不写死任何机型比例。
 - **状态栏**：透明 + 边到边，`onCreate` / `onResume` / `onWindowFocusChanged` 三处强制，从后台回来不会变回实色块。
+- **动态反馈**：记账后变动金额按位瀑布滚动；记账表单使用自带月历与 24 小时双列滚轮，不弹系统原生日期时间控件；开屏动画任意位置连点两下渐隐跳过。
 
 ---
 
@@ -177,7 +178,7 @@ cd android && gradlew.bat assembleDebug     # 调试包
   powershell -ExecutionPolicy Bypass -File scripts/fetch-vosk-model.ps1
   ```
 
-已发布安装包：去 GitHub Releases（v1.0.1）下载 `OneLedger-1.0.1-release.apk`（51.0 MB，versionCode 4 / versionName 1.0.1，RSA-4096 正式签名，含离线语音模型，支持 arm64-v8a / armeabi-v7a）。自己构建的产物落在 `builds/`，该目录不提交进仓库。
+已发布安装包：去 GitHub Releases（v1.0.2）下载 `OneLedger-1.0.2-release.apk`（51.0 MB，versionCode 5 / versionName 1.0.2，RSA-4096 正式签名，含离线语音模型，支持 arm64-v8a / armeabi-v7a）。自己构建的产物落在 `builds/`，该目录不提交进仓库。
 
 也可以在 [Releases](https://github.com/Mxiaobai-GYF/One-ledger/releases/latest) 直接下载 APK 与 sha256 校验文件。
 
@@ -198,7 +199,8 @@ cd android && gradlew.bat assembleDebug     # 调试包
 
 ```
 src/                页面与逻辑：App.jsx、api.js、data.js、tools.js、voice.js、words.js、
-                    endpoints.js、icons.jsx、native.js、splash.jsx、main.jsx
+                    endpoints.js、icons.jsx、native.js、splash.jsx、DateTimePicker.jsx、
+                    RollingNumber.jsx、main.jsx
 src/styles.css      全部样式
 server/             Vite 中间件：deepseek-proxy.mjs（/api/chat）、asr.mjs、whisper.mjs
 android/            Capacitor 安卓工程（VoskSpeechPlugin、DeviceSupport、MainActivity）
