@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/Mxiaobai-GYF/One-ledger"><img alt="stars" src="https://img.shields.io/github/stars/Mxiaobai-GYF/One-ledger?style=flat-square&color=5b8ba1"></a>
-  <img alt="version" src="https://img.shields.io/badge/version-1.2.0-2f6f7e?style=flat-square">
+  <img alt="version" src="https://img.shields.io/badge/version-1.2.1-2f6f7e?style=flat-square">
   <img alt="platform" src="https://img.shields.io/badge/platform-Web%20%7C%20Android-5b8ba1?style=flat-square">
   <img alt="AI" src="https://img.shields.io/badge/AI-GLM%20%C2%B7%20DeepSeek%20%C2%B7%20%E8%87%AA%E5%AE%9A%E4%B9%89-8a7fb5?style=flat-square">
   <img alt="APK" src="https://img.shields.io/badge/APK-46.9%20MB-b489b3?style=flat-square">
@@ -75,8 +75,9 @@ AI：已记一笔：交通 · ¥38.00 · 12-13 20:41
 
 ### 4. 语音提问（双档离线 + 系统兜底）
 
-- **安卓 · 标准档（内置）**：中文流式 Zipformer 14M（约 20.9 MB 压缩包，解压约 25.4 MB）随 APK 打包，首次使用解压到应用私有目录，之后**边说边出字、完全离线**。点一下开始，说完再点一下结束。
-- **安卓 · 高精度档（按需下载）**：SenseVoiceSmall int8（约 153 MB 压缩包，解压约 229 MB），在设置里按需下载。按住说话、松手后识别并带标点；支持 Silero VAD 自动切句、断点续传、多下载源和 SHA-256 校验；可随时取消或删除，模型数据只存应用私有目录。
+- **安卓 · 标准档（内置）**：中文流式 Zipformer 14M（约 20.9 MB 压缩包，解压约 25.4 MB）随 APK 打包，首次使用解压到应用私有目录，之后**边说边出字、完全离线**。
+- **安卓 · 高精度档（按需下载）**：SenseVoiceSmall int8（约 153 MB 压缩包，解压约 229 MB），在设置里按需下载。支持 Silero VAD 自动切句、断点续传、多下载源和 SHA-256 校验；可随时取消或删除，模型数据只存应用私有目录。
+- **统一交互（v1.2.1）**：所有语音档都改为**按住麦克风说话、松手后转文字并发送**；短按只提示不发送。高精度档的离线解码采样率已修正为 16000 Hz。设置弹窗拆成「AI 服务商」与「语音识别」两个标签页。
 - **系统语音兜底**：设备架构不支持、模型加载失败或识别报错时，自动改用手机自带语音引擎，并在界面上保留「已切换系统语音」的提示。
 - **网页**：浏览器录音 → WAV 编码 → 本机 `/api/asr`（sherpa-onnx，可选 whisper.cpp）识别成文字 → 自动发送。
 
@@ -87,6 +88,14 @@ AI：已记一笔：交通 · ¥38.00 · 12-13 20:41
 - **自定义**：任意 OpenAI 兼容接口，填接口地址与模型名即可（Kimi、通义、本机 Ollama / llama-server 等），本机服务可不填 Key；地址填到 `/v1` 会自动补 `/chat/completions`。
 - 每家的 Key 分开保存在本机 localStorage；不填当前服务商的 Key 时自动退回**本地规则问答**：支持「本月 / 上个月 / 今天 / 昨天」四个时间范围，能回答收支结余、单个分类、最大开销、日均；问其它周期会明确说「本地只支持这四个范围」，不会拿本月数字糊弄你。
 - 各服务商只读取回答正文 `content`，忽略 `reasoning_content` 等思考字段；DeepSeek 余额不足、Key 失效、限流与服务不可用分别给出对应提示。
+- **计费告知**：AI 服务商由用户自备 Key，对话费用由对应服务商按实际用量收取；设置页常驻提示，更新后首次启动的弹窗也会说明费用变化。不填 Key 时只走本地规则，不产生 AI 调用费用。
+
+### 6. 更新提醒与应用内更新
+
+- 每次启动静默检查 GitHub 最新正式 Release；有新版本时在顶部显示弱提醒横幅，可「查看」更新说明或「稍后」——「稍后」不永久关闭，下次启动仍会提醒；设置页底部也可手动检查。
+- 安卓端可从应用内下载正式 APK，校验文件大小与 SHA-256 后调起系统安装确认（FileProvider），不会静默安装。网页端提示前往 Release 手动下载。
+- 更新完成后首次启动，用弹窗展示本次更新内容；新安装不会收到更新说明弹窗。
+- 更新后首次进入「问一问」时，若尚未配置 AI，仍会提示选择服务商与自备 Key。
 
 ---
 
@@ -132,6 +141,7 @@ React 18 + Vite 6 ──► 单页前端（无 UI 框架，样式全在 src/styl
              ├── CapacitorHttp 直连所选服务商（绕开 WebView 的 CORS）
              ├── sherpa-onnx 离线语音（Java 插件；标准档内置，高精度按需下载）
              ├── 系统语音识别兜底（@capacitor-community/speech-recognition）
+             ├── UpdaterPlugin 应用内下载 APK + SHA-256 校验 + 系统安装确认
              └── 透明状态栏 + 返回键接管
 ```
 
@@ -156,7 +166,7 @@ npm run dev            # http://127.0.0.1:5173
 
 第一次打开是空账本。想先看界面：首页右上角 `···` → **载入演示数据**（765 条、覆盖 12 个月的模拟记录，可随时清空）。
 
-要用 AI，在「AI 与语音设置」里选服务商并填 Key（智谱 GLM 有免费额度，设置页有申领指引）；也可以在 `.env.local` 里给 dev server 设 `DEEPSEEK_API_KEY` 或 `GLM_API_KEY` / `ZHIPU_API_KEY`。Key 只存本机 localStorage，不填也能用，只是「问一问」退回本地规则回答。
+要用 AI，在设置弹窗的「AI 服务商」标签页里选服务商并填 Key（智谱 GLM 有免费额度，设置页有申领指引）；语音档位在同级的「语音识别」标签页里选择。也可以在 `.env.local` 里给 dev server 设 `DEEPSEEK_API_KEY` 或 `GLM_API_KEY` / `ZHIPU_API_KEY`。Key 只存本机 localStorage，AI 调用按服务商规则计费；不填也能用，只是「问一问」退回本地规则且不产生 AI 调用费用。
 
 ```bash
 npm run build          # 产出 dist/（含 PWA manifest 与 Service Worker）
@@ -184,7 +194,7 @@ cd android && gradlew.bat assembleDebug     # 调试包
   ```
 - 高精度模型 ZIP（约 153 MB）作为发布资产上传，App 内按需下载并校验 SHA-256；可用 `tools/asr/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` 的 `model.int8.onnx` 与 `tokens.txt` 重新打包。
 
-已发布安装包：去 GitHub Releases（v1.2.0）下载 `OneLedger-1.2.0-release.apk`（46.9 MB，versionCode 6 / versionName 1.2.0，RSA-4096 正式签名，内含标准档语音模型与 VAD，支持 arm64-v8a / armeabi-v7a）。高精度档模型另见同一 Release 的 `OneLedger-1.2.0-precise-model.zip`。自己构建的产物落在 `builds/`，该目录不提交进仓库。
+已发布安装包：去 GitHub Releases（v1.2.1）下载 `OneLedger-1.2.1-release.apk`（46.9 MB，versionCode 7 / versionName 1.2.1，RSA-4096 正式签名，内含标准档语音模型与 VAD，支持 arm64-v8a / armeabi-v7a）。高精度模型仍使用 v1.2.0 Release 中的 `OneLedger-1.2.0-precise-model.zip`（文件与校验值未变），应用内下载地址也固定指向它。自己构建的产物落在 `builds/`，该目录不提交进仓库。
 
 也可以在 [Releases](https://github.com/Mxiaobai-GYF/One-ledger/releases/latest) 直接下载 APK、高精度语音模型与各包的 sha256 校验文件。
 
@@ -199,6 +209,7 @@ cd android && gradlew.bat assembleDebug     # 调试包
 - API Key 只存本机：网页端经同源代理转发，安卓端由原生请求直连；切换到其他服务商不会丢掉各家的 Key。
 - 语音识别：安卓标准档与高精度档在设备本地完成，音频不上传；触发系统语音兜底时由手机自带引擎处理，是否联网取决于系统/引擎；网页端音频只发到本机 `/api/asr` 服务。
 - 高精度模型下载会访问 GitHub Releases 及其备用镜像，只下载模型文件，不上传账本或音频。
+- 启动时的更新检查只向 GitHub API 请求最新 Release 信息（不携带账本、Key 或设备标识）；应用内更新下载的是正式 APK 及其 SHA-256 文件，安装前由系统确认。
 
 ---
 
@@ -207,11 +218,11 @@ cd android && gradlew.bat assembleDebug     # 调试包
 ```
 src/                页面与逻辑：App.jsx、api.js、providers.js、data.js、tools.js、voice.js、
                     words.js、endpoints.js、icons.jsx、native.js、speechModels.js、splash.jsx、
-                    DateTimePicker.jsx、RollingNumber.jsx、main.jsx
+                    updates.jsx（更新提醒与说明）、DateTimePicker.jsx、RollingNumber.jsx、main.jsx
 src/styles.css      全部样式
 server/             Vite 中间件：deepseek-proxy.mjs（/api/chat，多服务商）、asr.mjs、whisper.mjs
 android/            Capacitor 安卓工程（SherpaSpeechPlugin、SherpaModels、ModelDownloadService、
-                    DeviceSupport、MainActivity）
+                    UpdaterPlugin、DeviceSupport、MainActivity）
 public/             PWA 资源（manifest、Service Worker、图标）
 scripts/            fetch-speech-models.ps1（拉取标准语音模型与 VAD）、fix-hosts-github.ps1、cdp.mjs
 docs/screenshots/   界面截图

@@ -407,3 +407,43 @@ export const openExternalLink = async (url) => {
     return false
   }
 }
+
+/* ---------------- 应用内更新下载 / 安装 ---------------- */
+
+const AppUpdater = registerPlugin('AppUpdater')
+
+export const startAppUpdate = async ({ url, fileName, sha256, version }) => {
+  if (!isNative()) return { started: false, message: '网页版请前往 GitHub 下载' }
+  try {
+    return (await AppUpdater.downloadAndInstall({ url, fileName, sha256, version })) || { started: true }
+  } catch (error) {
+    throw nativeOnly(error)
+  }
+}
+
+export const continueAppUpdate = async () => {
+  if (!isNative()) return { started: false, message: '网页版不支持安装 APK' }
+  try {
+    return (await AppUpdater.installDownloaded()) || {}
+  } catch (error) {
+    throw nativeOnly(error)
+  }
+}
+
+export const cancelAppUpdate = async () => {
+  if (!isNative()) return { cancelled: true }
+  try {
+    return (await AppUpdater.cancelDownload()) || { cancelled: true }
+  } catch (error) {
+    return { cancelled: false, message: error?.message || '取消失败' }
+  }
+}
+
+export const listenAppUpdate = async (callback) => {
+  if (!isNative()) return { remove: async () => {} }
+  try {
+    return await AppUpdater.addListener('updateProgress', (payload) => callback?.(payload || {}))
+  } catch (error) {
+    return { remove: async () => {} }
+  }
+}

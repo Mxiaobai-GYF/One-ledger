@@ -498,7 +498,7 @@ public class SherpaSpeechPlugin extends Plugin {
   private String recognizeSegment(OfflineRecognizer recognizer, float[] samples) {
     OfflineStream stream = recognizer.createStream();
     try {
-      stream.acceptWaveform(samples, samples.length);
+      stream.acceptWaveform(samples, SAMPLE_RATE);
       recognizer.decode(stream);
       String text = recognizer.getResult(stream).getText();
       return text == null ? "" : text.trim();

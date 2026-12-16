@@ -8,6 +8,8 @@ import { asrStatus, normalizeVoice, startRecording, transcribeAudio } from './vo
 import { buildDataset, buildSystemPrompt, streamAnswer } from './api.js'
 import { isNativeShell } from './endpoints.js'
 import { fetchWord } from './words.js'
+import { UpdateBanner, UpdateIntroDialog, UpdateSheet, useAppUpdates } from './updates.jsx'
+import { version as APP_VERSION } from '../package.json'
 import {
   nativeSpeechAvailable,
   startNativeSpeech,
@@ -335,9 +337,6 @@ export default function App() {
     }
   }
 
-  const [voiceAsk, setVoiceAsk] = useState(0)
-  const holdRef = useRef(null)
-  const heldRef = useRef(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const [wipeOpen, setWipeOpen] = useState(false)
   const pageRef = useRef(null)
@@ -384,6 +383,7 @@ export default function App() {
       : 'in',
   )
   const [splashKey, setSplashKey] = useState(0)
+  const updates = useAppUpdates({ ready: splash === 'off', onToast: setToast })
 
   // 开屏：描完 2350ms 再淡出，淡出结束就卸载
   useEffect(() => {
@@ -613,26 +613,7 @@ export default function App() {
           <button
             type="button"
             className="dock__btn dock__btn--ghost"
-            onPointerDown={(event) => {
-              if (event.pointerType !== 'mouse') {
-                clearTimeout(holdRef.current)
-                holdRef.current = setTimeout(() => {
-                  holdRef.current = null
-                  heldRef.current = true
-                  tapHaptic('medium')
-                  setVoiceAsk((value) => value + 1)
-                  go('chat')
-                }, 480)
-              }
-            }}
-            onPointerUp={() => clearTimeout(holdRef.current)}
-            onPointerLeave={() => clearTimeout(holdRef.current)}
             onClick={() => {
-              clearTimeout(holdRef.current)
-              if (heldRef.current) {
-                heldRef.current = false
-                return
-              }
               tapHaptic('light')
               go('chat')
             }}
@@ -690,7 +671,15 @@ export default function App() {
         )}
 
         {page === 'chat' && (
-          <ChatPage records={records} onRecords={setRecords} voiceAsk={voiceAsk} go={go} />
+          <ChatPage
+            records={records}
+            onRecords={setRecords}
+            go={go}
+            appVersion={APP_VERSION}
+            checkingUpdate={updates.checking}
+            updateNote={updates.checkNote}
+            onCheckUpdate={() => updates.checkForUpdate()}
+          />
         )}
       </main>
 
@@ -733,6 +722,20 @@ export default function App() {
           onCancel={() => setWipeOpen(false)}
           onConfirm={wipeMonth}
         />
+      )}
+
+      {splash === 'off' && updates.intro && (
+        <UpdateIntroDialog intro={updates.intro} onClose={updates.dismissIntro} />
+      )}
+      {splash === 'off' && updates.available && !updates.intro && !updates.sheet && (
+        <UpdateBanner
+          release={updates.available}
+          onOpen={() => updates.openRemote(updates.available)}
+          onLater={updates.dismissVersion}
+        />
+      )}
+      {splash === 'off' && updates.sheet && (
+        <UpdateSheet release={updates.sheet.release} onClose={updates.closeSheet} onLater={updates.dismissVersion} />
       )}
     </div>
   )
@@ -1945,7 +1948,7 @@ const normalizeHighInfo = (status) => ({
   source: status?.source || '',
 })
 
-function ChatPage({ records, onRecords, voiceAsk, go }) {
+function ChatPage({ records, onRecords, go, appVersion, checkingUpdate, updateNote, onCheckUpdate }) {
   const [messages, setMessages] = useState([
     {
       role: 'ai',
@@ -1974,7 +1977,6 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
   const [voiceHint, setVoiceHint] = useState('')
   const [voiceError, setVoiceError] = useState(false)
   const listRef = useRef(null)
-  const recogRef = useRef(null)
   const abortRef = useRef(null)
   const undoRef = useRef(null)
   const busyRef = useRef(false)
@@ -2011,13 +2013,6 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
     if (!mock && !anyKey && !hasCustom) setGuideOpen(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-
-  useEffect(() => {
-    if (!voiceAsk) return undefined
-    const timer = window.setTimeout(() => startVoice(), 280)
-    return () => window.clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [voiceAsk])
 
   useEffect(
     () => () => {
@@ -2183,8 +2178,12 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
   const recorderRef = useRef(null)
   const sherpaRef = useRef(null)
   const nativeVoiceRef = useRef(null)
+  const recogRef = useRef(null)
   const holdRef = useRef(false)
-  const releaseRef = useRef(false)
+  const holdStartRef = useRef(0)
+  const voiceSessionRef = useRef(0)
+  const voiceStartingRef = useRef(false)
+  const MIC_MIN_HOLD = 320
   const [standardInfo, setStandardInfo] = useState({ state: native ? 'loading' : 'off', percent: 0 })
   const [highInfo, setHighInfo] = useState({
     supported: native,
@@ -2209,7 +2208,7 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
   }, [])
 
   const stopVoice = () => {
-    // 主动停下就是「我说完了」，交给识别；真正丢弃走 cancelVoice
+    // 松开麦克风就是「我说完了」，交给识别；真正丢弃走 cancelVoice
     if (sherpaRef.current) {
       setVoiceHint('正在识别…')
       sherpaRef.current.stop()
@@ -2227,71 +2226,109 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
       return
     }
     if (recogRef.current) {
+      setListening(false)
+      setVoiceHint('正在识别…')
       try {
         recogRef.current.stop()
       } catch (error) {
         /* 忽略 */
       }
-      recogRef.current = null
-      setVoiceHint('正在识别…')
+      return
+    }
+    if (voiceStartingRef.current) {
+      setVoiceHint('正在准备语音识别…')
       return
     }
     setListening(false)
     setLevel(0)
-    setVoiceHint('')
   }
 
+  /** 丢弃这一轮识别：令回调失效，并取消所有正在进行的录音/识别句柄 */
   const cancelVoice = () => {
-    releaseRef.current = false
+    voiceSessionRef.current += 1
+    voiceStartingRef.current = false
+    holdRef.current = false
     if (sherpaRef.current) {
-      sherpaRef.current.cancel()
+      const handle = sherpaRef.current
       sherpaRef.current = null
+      handle.cancel?.()
     }
     if (nativeVoiceRef.current) {
+      const handle = nativeVoiceRef.current
+      nativeVoiceRef.current = null
       try {
-        nativeVoiceRef.current.stop?.()
+        handle.stop?.()
       } catch (error) {
         /* 忽略 */
       }
-      nativeVoiceRef.current = null
     }
     if (recorderRef.current) {
-      recorderRef.current.cancel()
+      const handle = recorderRef.current
       recorderRef.current = null
+      handle.cancel?.()
+    }
+    if (recogRef.current) {
+      const recog = recogRef.current
+      recogRef.current = null
+      try {
+        recog.abort?.()
+      } catch (error) {
+        /* 忽略 */
+      }
     }
     setListening(false)
     setLevel(0)
     setVoiceHint('')
+    setElapsed(0)
   }
 
-  /** 本地模型识别（sherpa-onnx），失败时回落到浏览器语音 */
-  const startLocalVoice = async () => {
+  /** 网页本地模型识别：按住期间只录音，松手后才上传并转文字 */
+  const startLocalVoice = async (session) => {
+    const current = () => session === voiceSessionRef.current
     const handle = await startRecording({
-      onLevel: setLevel,
-      onDuration: (ms) => setElapsed(ms),
+      onLevel: (value) => current() && setLevel(value),
+      onDuration: (ms) => current() && setElapsed(ms),
+      silenceMs: 60000,
+      maxMs: 60000,
     })
+    if (!current()) {
+      handle.cancel()
+      return 'cancelled'
+    }
+    if (!holdRef.current) {
+      handle.cancel()
+      voiceStartingRef.current = false
+      setListening(false)
+      setVoiceHint('还没开始听，按住多说一会儿再松手')
+      return 'cancelled'
+    }
     recorderRef.current = handle
+    voiceStartingRef.current = false
     setListening(true)
     setVoiceError(false)
     setElapsed(0)
-    setVoiceHint('正在听…说完停一下自动记账')
+    setVoiceHint('正在听…说完松手会自动发送')
 
     let blob
     try {
       blob = await handle.done
     } catch (failure) {
       recorderRef.current = null
+      if (!current()) return 'cancelled'
       setListening(false)
       setLevel(0)
       setVoiceHint(failure.message || '没听清，再说一次？')
       setVoiceError(false)
       return 'empty'
     } finally {
-      recorderRef.current = null
-      setListening(false)
-      setLevel(0)
+      if (recorderRef.current === handle) recorderRef.current = null
+      if (current()) {
+        setListening(false)
+        setLevel(0)
+      }
     }
 
+    if (!current()) return 'cancelled'
     if (!blob) {
       setVoiceHint('')
       return 'cancelled'
@@ -2300,6 +2337,7 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
     setVoiceHint('正在识别…')
     try {
       const result = await transcribeAudio(blob)
+      if (!current()) return 'cancelled'
       const text = normalizeVoice(String(result.text || ''))
       if (!text) {
         setVoiceHint('没听清，再说一次？')
@@ -2310,6 +2348,7 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
       send(text)
       return 'ok'
     } catch (failure) {
+      if (!current()) return 'cancelled'
       setVoiceHint(`本地识别没成功：${failure.message}`)
       setVoiceError(true)
       return 'failed'
@@ -2440,28 +2479,29 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
     await refreshHighInfo()
   }
 
-  /** 内置 sherpa-onnx 识别：标准档流式边说边出字，高精度档松手后带标点返回 */
-  const startSherpaVoice = async (mode = 'standard') => {
+  /** 内置 sherpa-onnx 识别：按住期间持续录音，松手后才出最终文字并发送 */
+  const startSherpaVoice = async (mode, session = voiceSessionRef.current) => {
+    const current = () => session === voiceSessionRef.current
     setVoiceError(false)
-    setVoiceHint(mode === 'precise' ? '高精度识别：按住说话，松开后转文字…' : '我在听，说完松一下手…')
+    setVoiceHint('正在打开麦克风…')
     setListening(true)
     setDraft('')
     try {
       const handle = await startSherpaSpeech({
         mode,
         onPartial: (text) => {
-          if (mode === 'standard') setDraft(text)
+          if (current() && mode === 'standard' && holdRef.current) setDraft(text)
         },
         onRecognizing: (active) => {
-          if (active) {
+          if (current() && active) {
             setListening(false)
             setVoiceHint('正在识别…')
           }
         },
-        onFinal: async (text) => {
+        onFinal: (text) => {
+          if (!current()) return
           setListening(false)
           setVoiceHint('')
-          releaseRef.current = false
           sherpaRef.current = null
           const clean = normalizeVoice(String(text || '').trim())
           if (!clean) {
@@ -2472,37 +2512,59 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
           send(clean)
         },
         onError: (message) => {
+          if (!current()) return
           setListening(false)
-          setVoiceError(true)
           sherpaRef.current = null
-          releaseRef.current = false
           const detail = message || '离线语音识别失败'
-          startSystemVoice(`离线识别没成功（${detail}），改用手机自带语音`)
+          if (holdRef.current && !pending) {
+            startSystemVoice(`离线识别没成功（${detail}），继续用手机自带语音`, session)
+          } else {
+            setVoiceError(true)
+            setVoiceHint(`离线识别没成功：${detail}`)
+          }
         },
       })
-      sherpaRef.current = handle
-      if (releaseRef.current) {
-        releaseRef.current = false
-        await handle.stop()
+      if (!current()) {
+        handle.cancel?.()
+        return
       }
+      if (!holdRef.current) {
+        await handle.cancel?.()
+        voiceStartingRef.current = false
+        setListening(false)
+        setVoiceHint('还没开始听，按住多说一会儿再松手')
+        return
+      }
+      sherpaRef.current = handle
+      voiceStartingRef.current = false
+      setVoiceHint(mode === 'precise' ? '正在听（高精度）…松手后识别并发送' : '正在听…松手后识别并发送')
     } catch (error) {
-      setListening(false)
-      sherpaRef.current = null
-      releaseRef.current = false
+      if (!current()) return
+      if (!holdRef.current) {
+        voiceStartingRef.current = false
+        setVoiceError(false)
+        setListening(false)
+        setVoiceHint('还没开始听，按住多说一会儿再松手')
+        return
+      }
       const detail = error?.message || '未知原因'
       setVoiceError(false)
-      await startSystemVoice(`离线识别没启动起来（${detail}），改用手机自带语音`)
+      await startSystemVoice(`离线识别没启动起来（${detail}），继续用手机自带语音`, session)
     }
   }
 
-  const startSystemVoice = async (notice) => {
+  const startSystemVoice = async (notice, session = voiceSessionRef.current) => {
+    const current = () => session === voiceSessionRef.current
     let available = false
     try {
       available = Boolean(await nativeSpeechAvailable())
     } catch (error) {
       available = false
     }
+    if (!current()) return
     if (!available) {
+      voiceStartingRef.current = false
+      setListening(false)
       setVoiceError(true)
       setVoiceHint(
         notice
@@ -2511,62 +2573,95 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
       )
       return
     }
-    await startNativeVoice(notice)
+    await startNativeVoice(notice, session)
   }
 
-  /** 手机上用系统自带的语音识别，不依赖电脑 */
-  const startNativeVoice = async (notice) => {
+  /** 手机上用系统自带的语音识别；松开麦克风时 stop，等它把最后的文字交回来 */
+  const startNativeVoice = async (notice, session = voiceSessionRef.current) => {
+    const current = () => session === voiceSessionRef.current
     setVoiceError(false)
-    setVoiceHint(notice || '正在听…（手机自带识别，停一下就结束）')
+    setVoiceHint(notice || '正在打开手机语音识别…')
     setListening(true)
     setDraft('')
     let heard = false
+    let disposed = false
+    let handle = null
     const watchdog = window.setTimeout(() => {
-      if (!heard) {
+      if (!heard && current()) {
         setVoiceError(true)
         setVoiceHint('没听到声音：确认麦克风没被占用，靠近一点再说一次')
         nativeVoiceRef.current?.stop?.()
       }
-    }, 7000)
+    }, 8000)
+
+    const finish = async () => {
+      window.clearTimeout(watchdog)
+      if (disposed) return
+      disposed = true
+      await handle?.dispose?.()
+    }
 
     try {
-      const handle = await startNativeSpeech({
+      handle = await startNativeSpeech({
         onPartial: (text) => {
+          if (!current()) return
           heard = true
           window.clearTimeout(watchdog)
           setDraft(text)
         },
         onStopped: async (text) => {
           window.clearTimeout(watchdog)
+          if (!current()) return
           setListening(false)
           setVoiceHint('')
-          await handle?.dispose?.()
           nativeVoiceRef.current = null
+          await finish()
           const clean = String(text || '').trim()
           if (clean) send(clean)
           else {
             setVoiceError(true)
-            setVoiceHint('没听清，再说一次？')
+            setVoiceHint('没听清，再按住说一次？')
           }
         },
         onError: (error) => {
           window.clearTimeout(watchdog)
+          if (!current()) return
           setListening(false)
           setVoiceError(true)
           setVoiceHint(error?.message || '手机语音识别出错了')
         },
       })
-      nativeVoiceRef.current = handle
+      if (!current()) {
+        await handle.stop?.()
+        await handle.dispose?.()
+        return 'cancelled'
+      }
       if (handle.started === false) {
         window.clearTimeout(watchdog)
+        voiceStartingRef.current = false
         setListening(false)
         setVoiceError(true)
         setVoiceHint('手机的语音识别没有启动起来：检查系统设置里是否开启了语音服务')
         return 'failed'
       }
+      if (!holdRef.current) {
+        // 松手时系统服务还没有真正开始：停掉并丢弃这次结果
+        voiceSessionRef.current += 1
+        voiceStartingRef.current = false
+        await handle.stop?.()
+        await finish()
+        setListening(false)
+        setVoiceHint('还没开始听，按住多说一会儿再松手')
+        return 'cancelled'
+      }
+      nativeVoiceRef.current = handle
+      voiceStartingRef.current = false
+      setVoiceHint('正在听（手机自带识别）…松手后转文字并发送')
       return 'ok'
     } catch (failure) {
       window.clearTimeout(watchdog)
+      if (!current()) return 'cancelled'
+      voiceStartingRef.current = false
       setListening(false)
       setVoiceError(true)
       setVoiceHint(failure?.message || '手机语音识别启动失败')
@@ -2574,10 +2669,13 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
     }
   }
 
-  /** 浏览器自带语音识别（联网，作为兜底） */
-  const startBrowserVoice = () => {
+  /** 浏览器自带语音识别（联网，作为兜底）：按住说话，松手才发送 */
+  const startBrowserVoice = (session = voiceSessionRef.current) => {
+    const current = () => session === voiceSessionRef.current
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
     if (!Recognition) {
+      voiceStartingRef.current = false
+      setListening(false)
       setVoiceError(true)
       setVoiceHint('这台机器既没有本地模型，浏览器也不支持语音识别')
       return
@@ -2585,43 +2683,69 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
 
     const recog = new Recognition()
     recog.lang = 'zh-CN'
-    recog.continuous = false
+    recog.continuous = true
     recog.interimResults = true
     recog.maxAlternatives = 1
 
-    let spoken = ''
+    let finalText = ''
+    let interimText = ''
+    let delivered = false
+
+    const deliver = () => {
+      if (delivered || !current()) return
+      const text = (finalText || interimText).trim()
+      if (!text) return
+      delivered = true
+      recogRef.current = null
+      setListening(false)
+      setVoiceHint('')
+      setDraft(text)
+      send(text)
+    }
 
     recog.onstart = () => {
+      if (!current()) return
+      if (!holdRef.current) {
+        voiceStartingRef.current = false
+        try {
+          recog.abort()
+        } catch (error) {
+          /* 忽略 */
+        }
+        setListening(false)
+        setVoiceHint('还没开始听，按住多说一会儿再松手')
+        return
+      }
+      voiceStartingRef.current = false
       setListening(true)
       setVoiceError(false)
-      setVoiceHint('正在听…（浏览器识别，走云端服务）')
+      setVoiceHint('正在听（浏览器识别）…松手后转文字并发送')
       setDraft('')
     }
 
     recog.onresult = (event) => {
+      if (!current()) return
+      let finalAdd = ''
       let interim = ''
       for (let index = event.resultIndex; index < event.results.length; index += 1) {
         const result = event.results[index]
-        if (result.isFinal) spoken += result[0].transcript
+        if (result.isFinal) finalAdd += result[0].transcript
         else interim += result[0].transcript
       }
-      setDraft((spoken || interim).trim())
-      const text = spoken.trim()
-      if (text) {
-        spoken = ''
-        setListening(false)
-        setVoiceHint('')
-        send(text)
-      }
+      if (finalAdd) finalText += finalAdd
+      interimText = interim
+      setDraft((finalText + interimText).trim())
+      if (!holdRef.current && finalText.trim()) deliver()
     }
 
     recog.onerror = (event) => {
+      if (!current()) return
       setListening(false)
       setVoiceError(true)
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
         setVoiceHint('麦克风被浏览器挡住了，去地址栏右侧允许麦克风')
-      } else if (event.error === 'no-speech') {
-        setVoiceHint('没听清，再说一次？')
+      } else if (event.error === 'no-speech' || event.error === 'aborted') {
+        setVoiceHint('没听清，再按住说一次？')
       } else if (event.error === 'network') {
         setVoiceHint('语音服务连不上，检查下网络')
       } else {
@@ -2630,14 +2754,19 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
     }
 
     recog.onend = () => {
+      if (!current()) return
+      recogRef.current = null
       setListening(false)
-      setVoiceHint((hint) => (hint.startsWith('正在听') ? '' : hint))
+      if (!delivered && !holdRef.current) deliver()
+      else setVoiceHint((hint) => (hint.startsWith('正在听') ? '' : hint))
     }
 
     recogRef.current = recog
     try {
       recog.start()
     } catch (error) {
+      recogRef.current = null
+      voiceStartingRef.current = false
       setListening(false)
       setVoiceError(true)
       setVoiceHint('麦克风启动不了，可能被别的程序占用了')
@@ -2645,11 +2774,12 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
   }
 
   const startVoice = async () => {
-    if (listening) {
-      stopVoice()
-      return
-    }
     if (pending) return
+    if (voiceStartingRef.current || listening) cancelVoice()
+    const session = voiceSessionRef.current + 1
+    voiceSessionRef.current = session
+    voiceStartingRef.current = true
+    const current = () => session === voiceSessionRef.current
 
     setVoiceError(false)
     setVoiceHint('正在打开麦克风…')
@@ -2659,17 +2789,19 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
 
       if (asrMode === 'precise') {
         if (!highInfo.installed) {
+          voiceStartingRef.current = false
+          setListening(false)
           setVoiceError(true)
           setVoiceHint('高精度模型还没下载，去设置里下载（约 153 MB）')
           setSettingsOpen(true)
           return
         }
-        await startSherpaVoice('precise')
+        await startSherpaVoice('precise', session)
         return
       }
 
       if (asrMode === 'system') {
-        await startSystemVoice()
+        await startSystemVoice('', session)
         return
       }
 
@@ -2682,50 +2814,103 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
         } catch (error) {
           failure = error?.message || '准备超时'
         }
+        if (!current()) return
         if (failure) {
-          await startSystemVoice(`标准模型没准备好（${failure}），改用手机自带语音`)
+          await startSystemVoice(`标准模型没准备好（${failure}），改用手机自带语音`, session)
           return
         }
       }
-      await startSherpaVoice('standard')
+      if (!current()) return
+      await startSherpaVoice('standard', session)
       return
     }
 
     const useLocal = asr ? asr.ready : true
     if (useLocal) {
       try {
-        await startLocalVoice()
+        await startLocalVoice(session)
         return
       } catch (error) {
+        if (!current()) return
+        voiceStartingRef.current = false
         setVoiceError(true)
         setVoiceHint(`打不开麦克风：${error.message}`)
         setListening(false)
       }
     }
-    startBrowserVoice()
+    startBrowserVoice(session)
   }
 
-  const holdMode = native && asrMode === 'precise'
-
   const handleMicDown = (event) => {
-    if (!holdMode) return
+    if (pending) return
+    if (event.pointerType === 'mouse' && event.button !== 0) return
     event.preventDefault()
-    if (listening) {
-      stopVoice()
-      holdRef.current = false
-      return
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId)
+    } catch (error) {
+      /* 键盘或旧浏览器没有指针捕获 */
     }
+    if (listening || voiceStartingRef.current) cancelVoice()
     holdRef.current = true
-    releaseRef.current = false
+    holdStartRef.current = performance.now()
     startVoice()
   }
 
   const handleMicUp = () => {
-    if (!holdMode || !holdRef.current) return
+    if (!holdRef.current) return
     holdRef.current = false
-    if (sherpaRef.current) stopVoice()
-    else releaseRef.current = true
+    if (performance.now() - holdStartRef.current < MIC_MIN_HOLD) {
+      cancelVoice()
+      setVoiceHint('按住麦克风说话，说完再松手')
+      setVoiceError(false)
+      return
+    }
+    stopVoice()
   }
+
+  const handleMicKeyDown = (event) => {
+    if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) {
+      handleMicDown({ preventDefault: () => event.preventDefault(), pointerType: 'key', button: 0, currentTarget: event.currentTarget })
+    }
+  }
+
+  const handleMicKeyUp = (event) => {
+    if (event.key === ' ' || event.key === 'Enter') {
+      event.preventDefault()
+      handleMicUp()
+    }
+  }
+
+  // 离开问一问页面时，把还在进行的录音/识别一律停掉，避免松开后还挂在后台占用麦克风
+  useEffect(
+    () => () => {
+      voiceSessionRef.current += 1
+      holdRef.current = false
+      try {
+        sherpaRef.current?.cancel?.()
+      } catch (error) {
+        /* 忽略 */
+      }
+      try {
+        nativeVoiceRef.current?.stop?.()
+      } catch (error) {
+        /* 忽略 */
+      }
+      try {
+        recorderRef.current?.cancel?.()
+      } catch (error) {
+        /* 忽略 */
+      }
+      if (recogRef.current) {
+        try {
+          recogRef.current.abort?.()
+        } catch (error) {
+          /* 忽略 */
+        }
+      }
+    },
+    [],
+  )
 
   return (
     <div className="chat">
@@ -2825,25 +3010,24 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
         <button
           type="button"
           className={`chat__mic${listening ? ' is-listening' : ''}`}
-          aria-label={listening ? '停止语音输入' : '语音记账'}
+          aria-label="按住说话，松开后转文字并发送"
           title={
-            holdMode
-              ? '高精度语音 · 按住说话，松开转文字'
-              : native
-                ? asrMode === 'system'
-                  ? '语音记账 · 手机自带识别'
-                  : '语音记账 · 本机离线识别'
-                : asr && !asr.ready
-                  ? '本地模型没就绪，会用浏览器语音兜底'
-                  : '语音记账 · 本机识别'
+            native
+              ? asrMode === 'system'
+                ? '按住说话 · 手机自带识别'
+                : asrMode === 'precise'
+                  ? '按住说话 · 高精度离线识别'
+                  : '按住说话 · 标准离线识别'
+              : asr && !asr.ready
+                ? '按住说话 · 本地模型没就绪时用浏览器语音'
+                : '按住说话 · 松手转文字并发送'
           }
           onPointerDown={handleMicDown}
           onPointerUp={handleMicUp}
           onPointerCancel={handleMicUp}
-          onClick={(event) => {
-            // 高精度档用按住/松开；键盘触发的 click（detail=0）仍保留切换
-            if (!holdMode || event.detail === 0) startVoice()
-          }}
+          onContextMenu={(event) => event.preventDefault()}
+          onKeyDown={handleMicKeyDown}
+          onKeyUp={handleMicKeyUp}
           disabled={pending}
           style={listening ? { '--level': level.toFixed(2) } : undefined}
         >
@@ -2920,6 +3104,10 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
           onHighDownload={startHighDownload}
           onHighCancel={cancelHigh}
           onHighDelete={removeHigh}
+          appVersion={appVersion}
+          checkingUpdate={checkingUpdate}
+          updateNote={updateNote}
+          onCheckUpdate={onCheckUpdate}
           onClose={() => setSettingsOpen(false)}
           onSave={(payload) => {
             saveProvider(payload.providerId)
@@ -3054,6 +3242,10 @@ function AiSettings({
   onHighDownload,
   onHighCancel,
   onHighDelete,
+  appVersion,
+  checkingUpdate,
+  updateNote,
+  onCheckUpdate,
   onClose,
   onSave,
 }) {
@@ -3070,6 +3262,7 @@ function AiSettings({
   const [mode, setMode] = useState(asrMode)
   const [visible, setVisible] = useState(false)
   const [formError, setFormError] = useState('')
+  const [tab, setTab] = useState('ai')
   const selected = PROVIDERS[chosen] || PROVIDERS.glm
   const keyValue = keys[chosen] || ''
 
@@ -3083,10 +3276,12 @@ function AiSettings({
     if (chosen === 'custom') {
       const endpointError = validateEndpoint(customDraft.endpoint)
       if (endpointError) {
+        setTab('ai')
         setFormError(endpointError)
         return
       }
       if (!customDraft.model.trim()) {
+        setTab('ai')
         setFormError('请填写自定义服务的模型名，例如 moonshot-v1-8k')
         return
       }
@@ -3118,15 +3313,46 @@ function AiSettings({
         className="dialog dialog--wide"
         role="dialog"
         aria-modal="true"
-        aria-label="AI 与语音设置"
+        aria-label="设置"
         onClick={(event) => event.stopPropagation()}
       >
         <span className="dialog__badge">
           <Icon name="sliders" size={18} />
         </span>
-        <h2 className="dialog__title">AI 与语音设置</h2>
-        <p className="dialog__body">每一家服务的 Key 分开保存；切换服务商不会丢掉其他家的配置。</p>
+        <h2 className="dialog__title">设置</h2>
+        <div className="settings-tabs" role="tablist" aria-label="设置分类">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'ai'}
+            className={`settings-tab${tab === 'ai' ? ' is-active' : ''}`}
+            onClick={() => setTab('ai')}
+          >
+            AI 服务商
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'voice'}
+            className={`settings-tab${tab === 'voice' ? ' is-active' : ''}`}
+            onClick={() => setTab('voice')}
+          >
+            语音识别
+          </button>
+        </div>
+        <p className="dialog__body">
+          {tab === 'ai'
+            ? '每一家服务的 Key 分开保存；切换服务商不会丢掉其他家的配置。'
+            : '选择语音识别档位，并管理高精度离线模型。'}
+        </p>
 
+        {tab === 'ai' ? (
+          <p className="settings-billing">
+            AI 服务商由你自备 Key，对话费用由对应服务商按实际用量收取；不填 Key 时只使用本地规则，不产生 AI 调用费用。
+          </p>
+        ) : null}
+
+        {tab === 'ai' ? (
         <section className="settings-section" aria-label="AI 服务商">
           <h3 className="settings-section__title">AI 服务商</h3>
           <div className="provider-tabs" role="tablist" aria-label="选择 AI 服务商">
@@ -3258,8 +3484,9 @@ function AiSettings({
             </p>
           ) : null}
         </section>
+        ) : null}
 
-        {native ? (
+        {tab === 'voice' ? native ? (
           <section className="settings-section voice-settings" aria-label="语音识别">
             <h3 className="settings-section__title">语音识别</h3>
             <div className="voice-cards" role="radiogroup" aria-label="选择语音识别档位">
@@ -3395,8 +3622,19 @@ function AiSettings({
               </p>
             ) : null}
           </section>
+        ) : (
+          <p className="settings-hint">网页版暂不提供语音识别设置，请在安卓 App 内使用。</p>
         ) : null}
 
+        <div className="settings-update">
+          <span>
+            One记账 v{appVersion}
+            {updateNote ? ` · ${updateNote}` : ''}
+          </span>
+          <button type="button" className="text-link" onClick={onCheckUpdate} disabled={checkingUpdate}>
+            {checkingUpdate ? '正在检查…' : '检查更新'}
+          </button>
+        </div>
         <div className="dialog__actions">
           <button type="button" className="dialog__btn" onClick={onClose}>
             取消

@@ -16,6 +16,7 @@ public class MainActivity extends BridgeActivity {
   public void onCreate(Bundle savedInstanceState) {
     // 只有 arm 架构才有对应的离线语音库；其他架构不注册插件，
     // 前端发现插件不存在会自动回落到系统语音识别，不会闪退。
+    registerPlugin(UpdaterPlugin.class);
     if (DeviceSupport.supportsOfflineModel()) {
       registerPlugin(SherpaSpeechPlugin.class);
     }
