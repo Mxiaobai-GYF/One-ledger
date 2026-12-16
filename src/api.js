@@ -1,25 +1,11 @@
 import { CATEGORIES, categoryOf, groupByDay, money, periodOf, inPeriod, sum, byType } from './data.js'
 import { apiUrl } from './endpoints.js'
 import { isNative, nativeChat } from './native.js'
+import { readKey, saveKey, providerConfig, PROVIDERS } from './providers.js'
 
+// 兼容旧调用方：不传服务商时指 DeepSeek。新代码请直接从 providers.js 读取。
 export const KEY_STORAGE = 'ledger.deepseek.key'
-
-export const readKey = () => {
-  try {
-    return window.localStorage.getItem(KEY_STORAGE) || ''
-  } catch (error) {
-    return ''
-  }
-}
-
-export const saveKey = (key) => {
-  try {
-    if (key) window.localStorage.setItem(KEY_STORAGE, key)
-    else window.localStorage.removeItem(KEY_STORAGE)
-  } catch (error) {
-    /* 无痕模式写不进去就算了，本次会话仍可用 */
-  }
-}
+export { readKey, saveKey }
 
 const pad2 = (value) => String(value).padStart(2, '0')
 
@@ -128,10 +114,15 @@ const parseSseChunk = (buffer, onEvent) => {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-export const streamAnswer = async ({ messages, key, mock, signal, onDelta, tools }) => {
-  // 安卓壳里没有 node 后端：直接打 DeepSeek，再把全文拆成小块做打字机动画
+export const streamAnswer = async ({ messages, key, mock, signal, onDelta, tools, provider }) => {
+  const active =
+    provider && typeof provider === 'object'
+      ? provider
+      : providerConfig(typeof provider === 'string' && PROVIDERS[provider] ? provider : 'deepseek')
+
+  // 安卓壳里没有 node 后端：直接用原生请求打所选服务商，再把全文拆成小块做打字机动画
   if (isNative() && !mock) {
-    const { text, toolCalls } = await nativeChat({ messages, key, tools })
+    const { text, toolCalls } = await nativeChat({ messages, key, tools, provider: active })
     const chunks = text.match(/[\s\S]{1,3}/g) || []
     let shown = ''
     for (const chunk of chunks) {
@@ -144,7 +135,12 @@ export const streamAnswer = async ({ messages, key, mock, signal, onDelta, tools
   }
 
   const headers = { 'Content-Type': 'application/json' }
-  if (key) headers['x-deepseek-key'] = key
+  headers['x-api-provider'] = active.id
+  if (key) headers['x-api-key'] = key
+  if (active.id === 'custom') {
+    headers['x-api-endpoint'] = active.endpoint
+    headers['x-api-model'] = active.model
+  }
   if (mock) headers['x-chat-mock'] = '1'
 
   const response = await fetch(apiUrl('/api/chat'), {

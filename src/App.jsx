@@ -5,16 +5,37 @@ import RollingMoney from './RollingNumber.jsx'
 import DateTimePicker from './DateTimePicker.jsx'
 import { TOOLS, runTool } from './tools.js'
 import { asrStatus, normalizeVoice, startRecording, transcribeAudio } from './voice.js'
-import {
-  buildDataset,
-  buildSystemPrompt,
-  readKey,
-  saveKey,
-  streamAnswer,
-} from './api.js'
-import { readServer, saveServer, isNativeShell } from './endpoints.js'
+import { buildDataset, buildSystemPrompt, streamAnswer } from './api.js'
+import { isNativeShell } from './endpoints.js'
 import { fetchWord } from './words.js'
-import { nativeSpeechAvailable, startNativeSpeech, startVoskSpeech, tapHaptic, voskPrepare, voskReset } from './native.js'
+import {
+  nativeSpeechAvailable,
+  startNativeSpeech,
+  tapHaptic,
+  prepareStandardSpeech,
+  startSherpaSpeech,
+  speechDownloadStatus,
+  downloadHighModel,
+  cancelHighDownload,
+  deleteHighModel,
+  openExternalLink,
+} from './native.js'
+import {
+  PROVIDER_ORDER,
+  PROVIDERS,
+  providerConfig,
+  readProvider,
+  saveProvider,
+  readKey as readProviderKey,
+  saveKey as saveProviderKey,
+  readCustomProvider,
+  saveCustomProvider,
+  normalizeEndpoint,
+  validateEndpoint,
+  readAsrMode,
+  saveAsrMode,
+} from './providers.js'
+import { HIGH_MODEL } from './speechModels.js'
 import {
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
@@ -1912,6 +1933,18 @@ const withTimeout = (promise, ms) =>
     }),
   ])
 
+const normalizeHighInfo = (status) => ({
+  supported: status?.supported !== false,
+  state: status?.state || 'idle',
+  percent: Number(status?.percent) || 0,
+  bytes: Number(status?.bytes) || 0,
+  total: Number(status?.total) || HIGH_MODEL.sizeBytes,
+  installed: Boolean(status?.installed ?? status?.modelReady),
+  installedBytes: Number(status?.installedBytes) || 0,
+  message: status?.message || '',
+  source: status?.source || '',
+})
+
 function ChatPage({ records, onRecords, voiceAsk, go }) {
   const [messages, setMessages] = useState([
     {
@@ -1923,8 +1956,11 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
   const [pending, setPending] = useState(false)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
-  const [apiKey, setApiKey] = useState(readKey)
-  const [server, setServer] = useState(readServer)
+  const [providerId, setProviderId] = useState(readProvider)
+  const [provider, setProvider] = useState(() => providerConfig(readProvider()))
+  const [apiKey, setApiKey] = useState(() => readProviderKey(readProvider()))
+  const [customProvider, setCustomProvider] = useState(readCustomProvider)
+  const [asrMode, setAsrMode] = useState(readAsrMode)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [listening, setListening] = useState(false)
   const [introOpen, setIntroOpen] = useState(() => {
@@ -1941,11 +1977,10 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
   const recogRef = useRef(null)
   const abortRef = useRef(null)
   const undoRef = useRef(null)
+  const busyRef = useRef(false)
   const mock = typeof window !== 'undefined' && window.location.search.includes('mock')
   const native = isNativeShell()
-  // 安卓壳里页面没有后端，得先有一台电脑的地址
-  // 手机上不再依赖电脑：有 Key 就直连；只有没填 Key 又想用局域网后端时才提示
-  const needsServer = native && !server && !apiKey
+  const needsServer = false
 
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight
@@ -1970,7 +2005,10 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
   }, [])
 
   useEffect(() => {
-    if (!readKey() && !mock) setGuideOpen(true)
+    const savedCustom = readCustomProvider()
+    const hasCustom = Boolean(savedCustom.endpoint && savedCustom.model && !validateEndpoint(savedCustom.endpoint))
+    const anyKey = PROVIDER_ORDER.some((id) => Boolean(readProviderKey(id)))
+    if (!mock && !anyKey && !hasCustom) setGuideOpen(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -2008,19 +2046,25 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
 
   const send = async (text) => {
     const question = text.trim()
-    if (!question || pending) return
+    if (!question || pending || busyRef.current) return
 
     setDraft('')
     setError('')
     const history = [...messages, { role: 'user', text: question }]
     setMessages(history)
 
-    const canCallApi = Boolean(apiKey) || mock
+    const active = provider
+    const customReady = Boolean(active.endpoint && active.model && !validateEndpoint(active.endpoint))
+    const keyReady = active.id === 'custom' ? customReady : Boolean(apiKey && apiKey.trim())
+    const canCallApi = mock || keyReady
     if (!canCallApi) {
       setMessages([...history, { role: 'ai', text: answerQuestion(records, question), local: true }])
       return
     }
 
+    // GLM 免费层只有 1 并发：用 ref 同步占位，连点或输入框回车都不会并发打出去
+    if (busyRef.current) return
+    busyRef.current = true
     setPending(true)
     setStatus('正在想…')
 
@@ -2056,8 +2100,9 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
         const { text: answer, toolCalls } = await streamAnswer({
           messages: convo,
           tools: TOOLS,
-          key: apiKey,
+          key: apiKey.trim(),
           mock,
+          provider: active,
           signal: controller.signal,
           onDelta: (_delta, full) => patchLast({ text: full }),
         })
@@ -2119,6 +2164,7 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
       dropLast()
       setError(failure.message || '请求失败，稍后再试')
     } finally {
+      busyRef.current = false
       setPending(false)
       setStatus('')
       abortRef.current = null
@@ -2135,8 +2181,22 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
   const [asr, setAsr] = useState(null)
   const [elapsed, setElapsed] = useState(0)
   const recorderRef = useRef(null)
-  const voskRef = useRef(null)
+  const sherpaRef = useRef(null)
   const nativeVoiceRef = useRef(null)
+  const holdRef = useRef(false)
+  const releaseRef = useRef(false)
+  const [standardInfo, setStandardInfo] = useState({ state: native ? 'loading' : 'off', percent: 0 })
+  const [highInfo, setHighInfo] = useState({
+    supported: native,
+    state: 'idle',
+    percent: 0,
+    bytes: 0,
+    total: HIGH_MODEL.sizeBytes,
+    installed: false,
+    installedBytes: 0,
+    message: '',
+    source: '',
+  })
 
   useEffect(() => {
     let alive = true
@@ -2150,9 +2210,9 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
 
   const stopVoice = () => {
     // 主动停下就是「我说完了」，交给识别；真正丢弃走 cancelVoice
-    if (voskRef.current) {
+    if (sherpaRef.current) {
       setVoiceHint('正在识别…')
-      voskRef.current.stop()
+      sherpaRef.current.stop()
       return
     }
     if (nativeVoiceRef.current) {
@@ -2182,9 +2242,18 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
   }
 
   const cancelVoice = () => {
-    if (voskRef.current) {
-      voskRef.current.cancel()
-      voskRef.current = null
+    releaseRef.current = false
+    if (sherpaRef.current) {
+      sherpaRef.current.cancel()
+      sherpaRef.current = null
+    }
+    if (nativeVoiceRef.current) {
+      try {
+        nativeVoiceRef.current.stop?.()
+      } catch (error) {
+        /* 忽略 */
+      }
+      nativeVoiceRef.current = null
     }
     if (recorderRef.current) {
       recorderRef.current.cancel()
@@ -2247,88 +2316,208 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
     }
   }
 
-  /** APK 内置的离线识别（Vosk），说完整句自动结束 */
-  // 进页面就在后台把模型解压好，点麦克风就不用等
-  const prepareVosk = useCallback(
-    async (retry = false) => {
-      if (!native) {
-        setVoskInfo({ state: 'off' })
-        return
-      }
-      setVoskInfo({ state: 'loading', percent: 0 })
-      if (retry) {
-        setVoiceHint('正在重新解压语音模型…')
-        await voskReset()
-      }
-      const result = await voskPrepare((status) => {
-        const percent = Number(status?.percent) || 0
-        setVoskInfo({ state: 'loading', percent })
-        setVoiceHint(`正在准备本机语音模型 ${percent}%…`)
-      })
-      if (result?.ready) {
-        setVoskInfo({
-          state: 'ready',
-          model: result.model || 'vosk-model-small-cn-0.22',
-          files: result.files,
+  /** APK 内置的标准流式模型（sherpa-onnx Zipformer）：进页面就后台加载，点麦克风不用等 */
+  const standardLoadRef = useRef(null)
+  const prepareStandard = useCallback(async () => {
+    if (!native) {
+      setStandardInfo({ state: 'off', percent: 0 })
+      return { ready: false, error: '离线语音只在安卓 App 里可用' }
+    }
+    if (standardLoadRef.current) return standardLoadRef.current
+    setStandardInfo((current) =>
+      current.state === 'ready' ? current : { state: 'loading', percent: 0 },
+    )
+    const task = (async () => {
+      try {
+        const result = await prepareStandardSpeech((payload) => {
+          if (payload?.state === 'loading') {
+            setStandardInfo({ state: 'loading', percent: Number(payload.percent) || 0 })
+          }
         })
-        setVoiceHint('')
-      } else {
-        setVoskInfo({ state: 'error', message: result?.error || '未知原因' })
-        setVoiceError(true)
-        setVoiceHint(`语音模型没准备好：${result?.error || '未知原因'}`)
+        if (result?.ready) {
+          setStandardInfo({
+            state: 'ready',
+            percent: 100,
+            model: result.model || 'sherpa-onnx 中文流式 Zipformer',
+          })
+          return result
+        }
+        const failure = result?.error || '未知原因'
+        setStandardInfo({ state: 'error', percent: 0, message: failure })
+        return { ready: false, error: failure }
+      } catch (error) {
+        const failure = error?.message || '未知原因'
+        setStandardInfo({ state: 'error', percent: 0, message: failure })
+        return { ready: false, error: failure }
+      } finally {
+        standardLoadRef.current = null
       }
-    },
-    [native],
-  )
+    })()
+    standardLoadRef.current = task
+    return task
+  }, [native])
 
   useEffect(() => {
-    prepareVosk()
-  }, [prepareVosk])
+    if (native && asrMode === 'standard') prepareStandard()
+  }, [native, asrMode, prepareStandard])
 
-  const [voskInfo, setVoskInfo] = useState({ state: native ? 'loading' : 'off' })
+  // 高精度模型状态轮询：下载/校验在前台服务里跑，切页面、锁屏也会继续
+  useEffect(() => {
+    if (!native) return undefined
+    let alive = true
+    const tick = async () => {
+      try {
+        const status = await speechDownloadStatus()
+        if (!alive) return
+        const next = normalizeHighInfo(status)
+        setHighInfo((previous) => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next))
+      } catch (error) {
+        /* 插件未就绪时保持当前状态，不打扰记账 */
+      }
+    }
+    tick()
+    const timer = window.setInterval(tick, 1000)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [native])
 
-  const startVoskVoice = async () => {
-    setVoiceError(false)
-    setVoiceHint('我在听，说完稍等一下…')
-    setListening(true)
+  const refreshHighInfo = async () => {
     try {
-      const handle = await startVoskSpeech({
+      setHighInfo(normalizeHighInfo(await speechDownloadStatus()))
+    } catch (error) {
+      setHighInfo((previous) => ({
+        ...previous,
+        state: 'error',
+        message: error?.message || '读取不了模型状态',
+      }))
+    }
+  }
+
+  const startHighDownload = async () => {
+    setHighInfo((previous) => ({ ...previous, state: 'downloading', message: '', percent: 0, bytes: 0 }))
+    try {
+      const result = await downloadHighModel({
+        urls: HIGH_MODEL.urls,
+        sha256: HIGH_MODEL.sha256,
+        sizeBytes: HIGH_MODEL.sizeBytes,
+      })
+      if (result?.state === 'error') {
+        setHighInfo((previous) => ({
+          ...previous,
+          state: 'error',
+          message: result.message || '下载启动失败',
+        }))
+        return
+      }
+    } catch (error) {
+      setHighInfo((previous) => ({
+        ...previous,
+        state: 'error',
+        message: error?.message || '下载启动失败',
+      }))
+      return
+    }
+    await refreshHighInfo()
+  }
+
+  const cancelHigh = async () => {
+    try {
+      await cancelHighDownload()
+    } catch (error) {
+      /* 取消失败最多是已经下载完，刷新看真实状态 */
+    }
+    await refreshHighInfo()
+  }
+
+  const removeHigh = async () => {
+    try {
+      await deleteHighModel()
+    } catch (error) {
+      /* 删除失败时下面的刷新会把真实状态带回来 */
+    }
+    await refreshHighInfo()
+  }
+
+  /** 内置 sherpa-onnx 识别：标准档流式边说边出字，高精度档松手后带标点返回 */
+  const startSherpaVoice = async (mode = 'standard') => {
+    setVoiceError(false)
+    setVoiceHint(mode === 'precise' ? '高精度识别：按住说话，松开后转文字…' : '我在听，说完松一下手…')
+    setListening(true)
+    setDraft('')
+    try {
+      const handle = await startSherpaSpeech({
+        mode,
         onPartial: (text) => {
-          setDraft(text)
+          if (mode === 'standard') setDraft(text)
+        },
+        onRecognizing: (active) => {
+          if (active) {
+            setListening(false)
+            setVoiceHint('正在识别…')
+          }
         },
         onFinal: async (text) => {
           setListening(false)
           setVoiceHint('')
-          voskRef.current = null
-          await handle?.cancel?.()
+          releaseRef.current = false
+          sherpaRef.current = null
           const clean = normalizeVoice(String(text || '').trim())
           if (!clean) {
             setVoiceError(true)
             setVoiceHint('没听清，再说一次？')
             return
           }
-          setDraft('')
           send(clean)
         },
         onError: (message) => {
           setListening(false)
           setVoiceError(true)
-          setVoiceHint(message || '识别出错')
-          voskRef.current = null
+          sherpaRef.current = null
+          releaseRef.current = false
+          const detail = message || '离线语音识别失败'
+          startSystemVoice(`离线识别没成功（${detail}），改用手机自带语音`)
         },
       })
-      voskRef.current = handle
+      sherpaRef.current = handle
+      if (releaseRef.current) {
+        releaseRef.current = false
+        await handle.stop()
+      }
     } catch (error) {
       setListening(false)
-      setVoiceError(true)
-      setVoiceHint('本机语音启动失败：' + (error?.message || '未知原因'))
+      sherpaRef.current = null
+      releaseRef.current = false
+      const detail = error?.message || '未知原因'
+      setVoiceError(false)
+      await startSystemVoice(`离线识别没启动起来（${detail}），改用手机自带语音`)
     }
   }
 
+  const startSystemVoice = async (notice) => {
+    let available = false
+    try {
+      available = Boolean(await nativeSpeechAvailable())
+    } catch (error) {
+      available = false
+    }
+    if (!available) {
+      setVoiceError(true)
+      setVoiceHint(
+        notice
+          ? `${notice}；但手机自带语音识别也不可用，可以在设置里换回「标准」或下载「高精度」离线模型`
+          : '手机自带语音识别不可用，可以在设置里换回「标准」或下载「高精度」离线模型',
+      )
+      return
+    }
+    await startNativeVoice(notice)
+  }
+
   /** 手机上用系统自带的语音识别，不依赖电脑 */
-  const startNativeVoice = async () => {
+  const startNativeVoice = async (notice) => {
     setVoiceError(false)
-    setVoiceHint('正在听…（手机自带识别，停一下就结束）')
+    setVoiceHint(notice || '正在听…（手机自带识别，停一下就结束）')
     setListening(true)
     setDraft('')
     let heard = false
@@ -2467,47 +2656,38 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
 
     if (native) {
       setDraft('')
-      setVoiceHint('正在唤醒本机语音模型…')
 
-      // 模型已经就绪就直接用，省掉一次等待
-      if (voskInfo.state === 'ready') {
-        await startVoskVoice()
+      if (asrMode === 'precise') {
+        if (!highInfo.installed) {
+          setVoiceError(true)
+          setVoiceHint('高精度模型还没下载，去设置里下载（约 153 MB）')
+          setSettingsOpen(true)
+          return
+        }
+        await startSherpaVoice('precise')
         return
       }
 
-      let failure = ''
-      try {
-        const prepared = await withTimeout(
-          voskPrepare((payload) => {
-            const percent = Number(payload?.percent) || 0
-            setVoiceHint(`正在准备本机语音模型 ${percent}%…`)
-          }),
-          6000,
-        )
-        if (prepared?.ready) {
-          await startVoskVoice()
-          return
-        }
-        failure = prepared?.error || '模型还没准备好'
-      } catch (error) {
-        failure = error?.message || '准备超时'
+      if (asrMode === 'system') {
+        await startSystemVoice()
+        return
       }
 
-      // 离线模型这条路走不通，就退到手机自带识别，别让用户卡住
-      setVoiceHint(`离线模型没好（${failure}），先试手机自带语音…`)
-      const fallback = await startNativeVoice()
-      if (fallback === 'ok') return
-
-      setListening(false)
-      setVoiceError(true)
-      setVoskInfo((current) => (current.state === 'ready' ? current : { state: 'error', message: failure }))
-      setVoiceHint(`语音没启动起来：${failure}。可以在下面点「重新解压模型」，或直接用键盘输入。`)
-      return
-    }
-
-    if (needsServer) {
-      setVoiceError(true)
-      setVoiceHint('语音识别跑在电脑上：先在设置里填电脑地址，并保持同一 Wi-Fi')
+      setVoiceHint('正在唤醒本机语音模型…')
+      if (standardInfo.state !== 'ready') {
+        let failure = ''
+        try {
+          const prepared = await withTimeout(prepareStandard(), 20000)
+          if (!prepared?.ready) failure = prepared?.error || '模型还没准备好'
+        } catch (error) {
+          failure = error?.message || '准备超时'
+        }
+        if (failure) {
+          await startSystemVoice(`标准模型没准备好（${failure}），改用手机自带语音`)
+          return
+        }
+      }
+      await startSherpaVoice('standard')
       return
     }
 
@@ -2525,7 +2705,27 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
     startBrowserVoice()
   }
 
-  const connected = Boolean(apiKey) || mock
+  const holdMode = native && asrMode === 'precise'
+
+  const handleMicDown = (event) => {
+    if (!holdMode) return
+    event.preventDefault()
+    if (listening) {
+      stopVoice()
+      holdRef.current = false
+      return
+    }
+    holdRef.current = true
+    releaseRef.current = false
+    startVoice()
+  }
+
+  const handleMicUp = () => {
+    if (!holdMode || !holdRef.current) return
+    holdRef.current = false
+    if (sherpaRef.current) stopVoice()
+    else releaseRef.current = true
+  }
 
   return (
     <div className="chat">
@@ -2627,11 +2827,23 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
           className={`chat__mic${listening ? ' is-listening' : ''}`}
           aria-label={listening ? '停止语音输入' : '语音记账'}
           title={
-            asr && !asr.ready
-              ? '本地模型没就绪，会用浏览器语音兜底'
-              : '语音记账 · 本机识别'
+            holdMode
+              ? '高精度语音 · 按住说话，松开转文字'
+              : native
+                ? asrMode === 'system'
+                  ? '语音记账 · 手机自带识别'
+                  : '语音记账 · 本机离线识别'
+                : asr && !asr.ready
+                  ? '本地模型没就绪，会用浏览器语音兜底'
+                  : '语音记账 · 本机识别'
           }
-          onClick={startVoice}
+          onPointerDown={handleMicDown}
+          onPointerUp={handleMicUp}
+          onPointerCancel={handleMicUp}
+          onClick={(event) => {
+            // 高精度档用按住/松开；键盘触发的 click（detail=0）仍保留切换
+            if (!holdMode || event.detail === 0) startVoice()
+          }}
           disabled={pending}
           style={listening ? { '--level': level.toFixed(2) } : undefined}
         >
@@ -2663,10 +2875,11 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
               type="button"
               className="chat__voice-retry"
               onClick={() => {
-                prepareVosk(true)
+                if (asrMode === 'standard') prepareStandard()
+                else setSettingsOpen(true)
               }}
             >
-              重新解压模型
+              {asrMode === 'standard' ? '重新加载模型' : '打开语音设置'}
             </button>
           ) : null}
         </p>
@@ -2697,16 +2910,27 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
 
       {settingsOpen && (
         <AiSettings
-          apiKey={apiKey}
-          server={server}
-          voice={voskInfo}
-          onReprepare={() => prepareVosk(true)}
+          providerId={providerId}
+          custom={customProvider}
+          native={native}
+          asrMode={asrMode}
+          standardInfo={standardInfo}
+          highInfo={highInfo}
+          onStandardRetry={() => prepareStandard()}
+          onHighDownload={startHighDownload}
+          onHighCancel={cancelHigh}
+          onHighDelete={removeHigh}
           onClose={() => setSettingsOpen(false)}
-          onSave={(nextKey, nextServer) => {
-            saveKey(nextKey)
-            saveServer(nextServer)
-            setApiKey(nextKey)
-            setServer((nextServer || '').trim().replace(/\/+$/, ''))
+          onSave={(payload) => {
+            saveProvider(payload.providerId)
+            PROVIDER_ORDER.forEach((id) => saveProviderKey(id, payload.keys?.[id] || ''))
+            saveCustomProvider(payload.custom)
+            saveAsrMode(payload.asrMode)
+            setProviderId(payload.providerId)
+            setProvider(providerConfig(payload.providerId, payload.custom))
+            setApiKey(payload.keys?.[payload.providerId] || '')
+            setCustomProvider(payload.custom)
+            setAsrMode(payload.asrMode)
             setSettingsOpen(false)
             setError('')
           }}
@@ -2715,6 +2939,7 @@ function ChatPage({ records, onRecords, voiceAsk, go }) {
     </div>
   )
 }
+
 function ApiGuide({ onClose, onGo }) {
   return (
     <div className="overlay overlay--center" role="presentation" onClick={onClose}>
@@ -2722,45 +2947,37 @@ function ApiGuide({ onClose, onGo }) {
         className="dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="怎么拿到 DeepSeek API Key"
+        aria-label="怎么获取 AI 服务的 API Key"
         onClick={(event) => event.stopPropagation()}
       >
         <span className="dialog__badge">
           <Icon name="sliders" size={18} />
         </span>
-        <h2 className="dialog__title">先配一个 API Key</h2>
+        <h2 className="dialog__title">挑一家 AI 服务商，填上 Key</h2>
         <p className="dialog__body">
-          「问一问」靠 DeepSeek 的大模型理解你的话。填一次 Key，之后记账、改账、问数据都能用说人话的方式完成。
+          「问一问」支持智谱 GLM、DeepSeek，以及任何 OpenAI 兼容接口。推荐先用智谱 GLM 的免费额度。
         </p>
         <ol className="dialog__steps">
           <li>
-            打开 DeepSeek 官方开放平台{' '}
-            <a href="https://platform.deepseek.com" target="_blank" rel="noreferrer">
-              platform.deepseek.com
+            打开{' '}
+            <a href="https://open.bigmodel.cn" target="_blank" rel="noreferrer">
+              open.bigmodel.cn
             </a>
-            ，用手机号或邮箱注册并登录。
+            ，用手机号注册并登录智谱开放平台（可能需实名认证）。
           </li>
-          <li>
-            左侧菜单点「API keys」，再点「创建 API key」，名字随手填（比如 one）。
-          </li>
-          <li>
-            复制那串 <code>sk-</code> 开头的字符，它只显示这一次；丢了就删掉重建一个。
-          </li>
-          <li>回到这里点「填 Key」粘贴保存。接口地址与模型都用官方默认值，不用改。</li>
+          <li>进入控制台 →「API Keys」创建一把 Key，复制那串字符（通常只完整显示一次）。</li>
+          <li>回到这里打开设置，选「智谱 GLM」，粘贴 Key 后保存。</li>
         </ol>
         <p className="dialog__hint">
-          官方文档在{' '}
-          <a href="https://api-docs.deepseek.com" target="_blank" rel="noreferrer">
-            api-docs.deepseek.com
-          </a>
-          。Key 只存在这台设备里，不经过任何第三方；不填也能记账看统计，只是「问一问」会退成本地规则。
+          Key 只存在这台设备里；问一问时会把你的问题和必要账本摘要发给所选服务商。不填 Key
+          也能记账、看统计、用离线语音，只是问一问会走本地规则。
         </p>
         <div className="dialog__actions">
           <button type="button" className="dialog__btn" onClick={onClose}>
             先不用
           </button>
           <button type="button" className="dialog__btn dialog__btn--primary" onClick={onGo}>
-            填 Key
+            去设置
           </button>
         </div>
       </div>
@@ -2797,81 +3014,394 @@ function ChatIntro({ onClose }) {
   )
 }
 
-function AiSettings({ apiKey, server, voice, onReprepare, onClose, onSave }) {
-  const [value, setValue] = useState(apiKey)
-  const [endpoint] = useState(server || '')
+const ASR_OPTIONS = [
+  {
+    id: 'standard',
+    title: '标准',
+    badge: '内置 · 离线',
+    note: '流式识别，边说边出字；模型随 App 打包，开箱即用。',
+  },
+  {
+    id: 'precise',
+    title: '高精度',
+    badge: '按需下载 · 离线',
+    note: 'SenseVoiceSmall，按住说话、松手后识别并加标点；下载约 153 MB。',
+  },
+  {
+    id: 'system',
+    title: '系统语音',
+    badge: '手机自带',
+    note: '调用系统语音识别，不占额外存储；是否联网或收费取决于手机厂商。',
+  },
+]
+
+const formatModelSize = (bytes) => {
+  const value = Number(bytes) || 0
+  if (value >= 1024 * 1024 * 1024) return `${(value / (1024 * 1024 * 1024)).toFixed(2)} GB`
+  if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`
+  if (value >= 1024) return `${Math.round(value / 1024)} KB`
+  return `${value} B`
+}
+
+function AiSettings({
+  providerId,
+  custom,
+  native,
+  asrMode,
+  standardInfo,
+  highInfo,
+  onStandardRetry,
+  onHighDownload,
+  onHighCancel,
+  onHighDelete,
+  onClose,
+  onSave,
+}) {
+  const [chosen, setChosen] = useState(providerId)
+  const [keys, setKeys] = useState(() => ({
+    glm: readProviderKey('glm'),
+    deepseek: readProviderKey('deepseek'),
+    custom: readProviderKey('custom'),
+  }))
+  const [customDraft, setCustomDraft] = useState(() => ({
+    endpoint: custom?.endpoint || '',
+    model: custom?.model || '',
+  }))
+  const [mode, setMode] = useState(asrMode)
   const [visible, setVisible] = useState(false)
+  const [formError, setFormError] = useState('')
+  const selected = PROVIDERS[chosen] || PROVIDERS.glm
+  const keyValue = keys[chosen] || ''
+
+  const pickProvider = (id) => {
+    setChosen(id)
+    setVisible(false)
+    setFormError('')
+  }
+
+  const submit = () => {
+    if (chosen === 'custom') {
+      const endpointError = validateEndpoint(customDraft.endpoint)
+      if (endpointError) {
+        setFormError(endpointError)
+        return
+      }
+      if (!customDraft.model.trim()) {
+        setFormError('请填写自定义服务的模型名，例如 moonshot-v1-8k')
+        return
+      }
+    }
+    setFormError('')
+    onSave({
+      providerId: chosen,
+      keys: {
+        glm: String(keys.glm || '').trim(),
+        deepseek: String(keys.deepseek || '').trim(),
+        custom: String(keys.custom || '').trim(),
+      },
+      custom: {
+        endpoint: normalizeEndpoint(customDraft.endpoint),
+        model: customDraft.model.trim(),
+      },
+      asrMode: mode,
+    })
+  }
+
+  const highInstalled = Boolean(highInfo?.installed)
+  const highState = highInfo?.state || 'idle'
+  const highBusy = highState === 'downloading' || highState === 'verifying'
+  const highPercent = Math.max(0, Math.min(100, Number(highInfo?.percent) || 0))
 
   return (
     <div className="overlay overlay--center" role="presentation" onClick={onClose}>
       <div
-        className="dialog"
+        className="dialog dialog--wide"
         role="dialog"
         aria-modal="true"
-        aria-label="DeepSeek API 设置"
+        aria-label="AI 与语音设置"
         onClick={(event) => event.stopPropagation()}
       >
         <span className="dialog__badge">
           <Icon name="sliders" size={18} />
         </span>
-        <h2 className="dialog__title">连接 DeepSeek API</h2>
-        <p className="dialog__body">
-          填你自己的 API Key（platform.deepseek.com 申请）。Key 只存在这台设备里，不会传给任何第三方。
-        </p>
+        <h2 className="dialog__title">AI 与语音设置</h2>
+        <p className="dialog__body">每一家服务的 Key 分开保存；切换服务商不会丢掉其他家的配置。</p>
 
-        <label className="dialog__field">
-          <span>API Key</span>
-          <div className="dialog__field-row">
-            <input
-              className="dialog__input"
-              type={visible ? 'text' : 'password'}
-              value={value}
-              autoFocus
-              placeholder="sk-..."
-              onChange={(event) => setValue(event.target.value.trim())}
-              spellCheck={false}
-            />
-            <button type="button" className="dialog__ghost" onClick={() => setVisible((flag) => !flag)}>
-              {visible ? '隐藏' : '显示'}
-            </button>
+        <section className="settings-section" aria-label="AI 服务商">
+          <h3 className="settings-section__title">AI 服务商</h3>
+          <div className="provider-tabs" role="tablist" aria-label="选择 AI 服务商">
+            {PROVIDER_ORDER.map((id) => {
+              const item = PROVIDERS[id]
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={chosen === id}
+                  className={`provider-tab${chosen === id ? ' is-active' : ''}`}
+                  onClick={() => pickProvider(id)}
+                >
+                  <strong>{item.name}</strong>
+                  <span>{item.tag}</span>
+                </button>
+              )
+            })}
           </div>
-        </label>
+          <p className="provider-note">{selected.note}</p>
 
-        {voice && voice.state !== 'off' ? (
-          <div className="dialog__voice">
-            <span className={`dialog__voice-dot is-${voice.state}`} />
-            <div>
-              <p className="dialog__voice-title">本机离线语音</p>
-              <p className="dialog__voice-body">
-                {voice.state === 'ready'
-                  ? `就绪 · ${voice.model}${voice.files ? ` · ${voice.files} 个文件` : ''}`
-                  : voice.state === 'loading'
-                    ? `正在解压模型 ${voice.percent || 0}%…`
-                    : `没准备好：${voice.message}`}
+          {chosen === 'custom' ? (
+            <>
+              <label className="dialog__field">
+                <span>接口地址</span>
+                <input
+                  className="dialog__input"
+                  type="url"
+                  value={customDraft.endpoint}
+                  placeholder="https://api.moonshot.cn/v1"
+                  spellCheck={false}
+                  autoCapitalize="none"
+                  onChange={(event) => {
+                    setCustomDraft((draft) => ({ ...draft, endpoint: event.target.value }))
+                    setFormError('')
+                  }}
+                />
+              </label>
+              <label className="dialog__field">
+                <span>模型名</span>
+                <input
+                  className="dialog__input"
+                  type="text"
+                  value={customDraft.model}
+                  placeholder="moonshot-v1-8k"
+                  spellCheck={false}
+                  autoCapitalize="none"
+                  onChange={(event) => {
+                    setCustomDraft((draft) => ({ ...draft, model: event.target.value }))
+                    setFormError('')
+                  }}
+                />
+              </label>
+              <p className="settings-hint">
+                填到 /v1 会自动补全 /chat/completions；也可以直接填完整地址。需要接口支持 Function
+                Calling；Kimi、通义、本地 Ollama / llama-server 都可以。
+              </p>
+            </>
+          ) : null}
+
+          <label className="dialog__field">
+            <span>
+              {selected.name} API Key
+              <em className="dialog__field-tag">{chosen === 'custom' ? '可留空' : '必填'}</em>
+            </span>
+            <div className="dialog__field-row">
+              <input
+                className="dialog__input"
+                type={visible ? 'text' : 'password'}
+                value={keyValue}
+                placeholder={selected.keyPlaceholder}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => {
+                  const next = event.target.value
+                  setKeys((previous) => ({ ...previous, [chosen]: next }))
+                  setFormError('')
+                }}
+              />
+              <button type="button" className="dialog__ghost" onClick={() => setVisible((flag) => !flag)}>
+                {visible ? '隐藏' : '显示'}
+              </button>
+            </div>
+          </label>
+
+          {chosen === 'glm' ? (
+            <div className="glm-guide">
+              <div className="glm-guide__head">
+                <strong>没有 API Key？免费申领智谱 GLM</strong>
+                <span>推荐</span>
+              </div>
+              <ol>
+                <li>
+                  打开{' '}
+                  <button
+                    type="button"
+                    className="text-link"
+                    onClick={() => openExternalLink('https://open.bigmodel.cn')}
+                  >
+                    open.bigmodel.cn
+                  </button>
+                  ，用手机号注册并登录智谱开放平台（可能需实名认证）。
+                </li>
+                <li>进入控制台 →「API Keys」创建一把 Key，复制那串字符（通常只完整显示一次）。</li>
+                <li>回到这里粘贴到上面的输入框，点保存即可用。</li>
+              </ol>
+              <p>
+                免费额度以智谱官方为准；Key 只保存在这台设备。记账时只把问题与必要的账本摘要发给智谱；不填
+                Key 时问一问会走本地规则。
               </p>
             </div>
-            {voice.state !== 'ready' ? (
-              <button type="button" className="dialog__ghost" onClick={onReprepare}>
-                重新解压
-              </button>
-            ) : null}
-          </div>
-        ) : null}
+          ) : null}
 
-        <p className="dialog__hint">
-          不填也能用：记账、统计、离线语音都在本机；只是「问一问」会退回本地规则回答。
-        </p>
+          {chosen === 'deepseek' ? (
+            <p className="settings-hint">
+              DeepSeek 官方接口按量计费；旧版本的 DeepSeek Key 会自动沿用。只有 DeepSeek
+              会提示账户余额不足，其他服务商不会误报。
+            </p>
+          ) : null}
+
+          {chosen === 'custom' && !keyValue.trim() ? (
+            <p className="settings-hint">自定义服务商的 Key 可以留空（适合本机 Ollama 等不需要鉴权的接口）。</p>
+          ) : null}
+
+          {formError ? (
+            <p className="dialog__error" role="alert">
+              {formError}
+            </p>
+          ) : null}
+        </section>
+
+        {native ? (
+          <section className="settings-section voice-settings" aria-label="语音识别">
+            <h3 className="settings-section__title">语音识别</h3>
+            <div className="voice-cards" role="radiogroup" aria-label="选择语音识别档位">
+              {ASR_OPTIONS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === option.id}
+                  className={`voice-card${mode === option.id ? ' is-active' : ''}`}
+                  onClick={() => setMode(option.id)}
+                >
+                  <span className="voice-card__head">
+                    <strong>{option.title}</strong>
+                    <em>{option.badge}</em>
+                  </span>
+                  <span className="voice-card__note">{option.note}</span>
+                </button>
+              ))}
+            </div>
+
+            {mode === 'standard' ? (
+              <div className="model-panel">
+                <div className="model-panel__head">
+                  <strong>标准模型</strong>
+                  <span className="model-panel__state">
+                    {standardInfo?.state === 'ready'
+                      ? '已就绪 · 离线'
+                      : standardInfo?.state === 'error'
+                        ? '加载失败'
+                        : '正在加载…'}
+                  </span>
+                </div>
+                {standardInfo?.state === 'error' ? (
+                  <>
+                    <p className="model-panel__error">没加载起来：{standardInfo.message || '未知原因'}</p>
+                    <button type="button" className="dialog__ghost" onClick={onStandardRetry}>
+                      重新加载
+                    </button>
+                  </>
+                ) : (
+                  <p className="settings-hint">模型随 App 打包，不需要下载；加载完成后点麦克风即可离线流式识别。</p>
+                )}
+              </div>
+            ) : null}
+
+            {mode === 'precise' ? (
+              <div className="model-panel">
+                <div className="model-panel__head">
+                  <strong>高精度模型 · SenseVoiceSmall int8</strong>
+                  <span className="model-panel__state">
+                    {highInstalled
+                      ? '已安装'
+                      : highBusy
+                        ? highState === 'verifying'
+                          ? '校验中…'
+                          : '下载中'
+                        : highState === 'error'
+                          ? '下载失败'
+                          : highState === 'cancelled'
+                            ? '已取消'
+                            : '未安装'}
+                  </span>
+                </div>
+
+                {highInstalled && !highBusy ? (
+                  <>
+                    <p className="settings-hint">
+                      已安装 · 占用约 {formatModelSize(highInfo.installedBytes || HIGH_MODEL.installBytes)}。按住麦克风说话，松开后识别。
+                    </p>
+                    <button
+                      type="button"
+                      className="dialog__ghost"
+                      onClick={() => {
+                        if (window.confirm('删除后下次用高精度需要重新下载，确定删除？')) onHighDelete()
+                      }}
+                    >
+                      删除模型
+                    </button>
+                  </>
+                ) : highBusy ? (
+                  <>
+                    {highState === 'downloading' ? (
+                      <>
+                        <div
+                          className="download-bar"
+                          role="progressbar"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={Math.round(highPercent)}
+                        >
+                          <i style={{ width: `${highPercent}%` }} />
+                        </div>
+                        <p className="settings-hint">
+                          {highPercent.toFixed(1)}% · {formatModelSize(highInfo.bytes)} /{' '}
+                          {formatModelSize(highInfo.total || HIGH_MODEL.sizeBytes)}
+                          {highInfo.source ? ` · 来源 ${String(highInfo.source).replace(/^https?:\/\//, '').split('/')[0]}` : ''}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="settings-hint">下载完成，正在核对 SHA-256 并解压安装…</p>
+                    )}
+                    {highState === 'downloading' ? (
+                      <button type="button" className="dialog__ghost" onClick={onHighCancel}>
+                        取消下载
+                      </button>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    <p className="model-panel__error">
+                      {highState === 'error'
+                        ? highInfo.message || '下载失败了，点下面重试'
+                        : highState === 'cancelled'
+                          ? '下载已取消，已下载的部分会保留。'
+                          : `尚未下载（约 ${formatModelSize(HIGH_MODEL.sizeBytes)}，解压后约 ${formatModelSize(HIGH_MODEL.installBytes)}）`}
+                    </p>
+                    <button type="button" className="dialog__ghost" onClick={onHighDownload}>
+                      {highState === 'error' ? '重试下载' : highState === 'cancelled' ? '继续下载' : '下载高精度模型'}
+                    </button>
+                  </>
+                )}
+
+                <p className="settings-hint">
+                  支持断点续传与多源自动切换；校验不通过会自动删除。安装完成后，识别全程在本机进行。
+                </p>
+              </div>
+            ) : null}
+
+            {mode === 'system' ? (
+              <p className="settings-hint">
+                系统语音不占额外存储，但可能联网或使用厂商服务；识别的可用性与费用取决于手机系统设置。
+              </p>
+            ) : null}
+          </section>
+        ) : null}
 
         <div className="dialog__actions">
           <button type="button" className="dialog__btn" onClick={onClose}>
             取消
           </button>
-          {apiKey || server ? (
-            <button type="button" className="dialog__btn" onClick={() => onSave('', '')}>
-              全部清除
-            </button>
-          ) : null}
-          <button type="button" className="dialog__btn dialog__btn--primary" onClick={() => onSave(value, endpoint)}>
+          <button type="button" className="dialog__btn dialog__btn--primary" onClick={submit}>
             保存
           </button>
         </div>

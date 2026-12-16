@@ -3,13 +3,14 @@ package com.one.ledger;
 import android.os.Build;
 
 /**
- * 设备能力探测，故意不碰任何 Vosk 的类：
+ * 设备能力探测，故意不碰任何 sherpa-onnx 的类：
  * 万一设备架构不受支持，连插件类都不该被加载，否则静态链接 native 库时会抛
  * UnsatisfiedLinkError，把整个 App 拖下水。
  */
 public final class DeviceSupport {
 
-  private static final String[] SUPPORTED_ABIS = new String[] { "arm64-v8a", "armeabi-v7a", "armeabi" };
+  // 与 build.gradle 的 abiFilters 保持一致：只打包了 arm64-v8a 与 armeabi-v7a。
+  private static final String[] SUPPORTED_ABIS = new String[] { "arm64-v8a", "armeabi-v7a" };
 
   private DeviceSupport() {}
 

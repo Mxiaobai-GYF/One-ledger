@@ -10,8 +10,63 @@
 
 import { asrStatus, hasWhisper, parseWav, transcribe, transcribeWav } from './asr.mjs'
 
-const UPSTREAM = 'https://api.deepseek.com/chat/completions'
-const MODEL = 'deepseek-chat'
+/**
+ * 多服务商代理（BYOK）：
+ *  - 请求头 x-api-provider: deepseek（默认）| glm | custom
+ *  - x-api-key: 用户在界面填的 Key；deepseek 回落 DEEPSEEK_API_KEY，glm 回落 GLM_API_KEY / ZHIPU_API_KEY
+ *  - custom 需额外带 x-api-endpoint、x-api-model（自定义 OpenAI 兼容服务，本机服务可不填 Key）
+ *  - 上游统一非流式（temperature 0.3 / max_tokens 1200 / stream false），代理再把全文包成 SSE 给前端
+ */
+const PROVIDERS = {
+  deepseek: {
+    name: 'DeepSeek',
+    endpoint: 'https://api.deepseek.com/chat/completions',
+    model: 'deepseek-chat',
+  },
+  glm: {
+    name: '智谱 GLM',
+    endpoint: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
+    model: 'glm-4.7-flash',
+  },
+}
+
+const CUSTOM_ID = 'custom'
+
+const normalizeEndpoint = (value) => {
+  const clean = String(value || '').trim().replace(/\/+$/, '')
+  if (!clean) return ''
+  if (/\/chat\/completions$/i.test(clean)) return clean
+  return `${clean}/chat/completions`
+}
+
+const validHttpUrl = (value) => {
+  try {
+    const parsed = new URL(value)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch (error) {
+    return false
+  }
+}
+
+const resolveProvider = (req) => {
+  const id = String(req.headers['x-api-provider'] || 'deepseek').toLowerCase()
+  if (id === CUSTOM_ID) {
+    const endpoint = normalizeEndpoint(req.headers['x-api-endpoint'])
+    const model = String(req.headers['x-api-model'] || '').trim()
+    if (!validHttpUrl(endpoint)) return { error: '自定义接口地址格式不对，需要以 http:// 或 https:// 开头' }
+    if (!model) return { error: '自定义服务商还需要填写模型名' }
+    return { provider: { id, name: '自定义服务商', endpoint, model }, key: String(req.headers['x-api-key'] || '').trim() }
+  }
+  const preset = PROVIDERS[id]
+  if (!preset) return { error: `不支持的服务商：${id}` }
+  const envKey =
+    id === 'deepseek'
+      ? process.env.DEEPSEEK_API_KEY
+      : process.env.GLM_API_KEY || process.env.ZHIPU_API_KEY
+  const key = String(req.headers['x-api-key'] || req.headers['x-deepseek-key'] || envKey || '').trim()
+  if (!key) return { error: `还没有配置 ${preset.name} API Key` }
+  return { provider: { id, ...preset }, key }
+}
 
 const MOCK_REPLY = [
   '这是本地演示回复，**没有调用真实 API**。',
@@ -113,49 +168,105 @@ const handleMock = async (req, res, body) => {
   res.end()
 }
 
-const handleReal = async (req, res, key, body) => {
-  const controller = new AbortController()
-  req.on('close', () => controller.abort())
+const errorMessageOf = (payload, fallbackText) => {
+  let parsed = payload
+  if (!parsed && fallbackText) {
+    try {
+      parsed = JSON.parse(fallbackText)
+    } catch (error) {
+      parsed = null
+    }
+  }
+  if (parsed?.error) {
+    if (typeof parsed.error === 'string') return parsed.error
+    if (parsed.error.message) return String(parsed.error.message)
+  }
+  return parsed?.message || parsed?.msg || (fallbackText ? String(fallbackText).slice(0, 200) : '')
+}
 
-  let upstream
-  try {
-    upstream = await fetch(UPSTREAM, {
+const explainProxyStatus = (status, payload, detail, provider) => {
+  const message = errorMessageOf(payload, detail)
+  if (status === 401) return 'API Key 无效或已失效，请重新填写'
+  if (status === 402) return provider.id === 'deepseek' ? 'DeepSeek 账户余额不足' : message || '请求失败（402）'
+  if (status === 429) return '请求太频繁了，稍微等一下再问'
+  if (status >= 500) return `${provider.name} 服务暂时不可用，稍后再试`
+  return message || `请求失败（${status}）`
+}
+
+const handleReal = async (req, res, provider, key, body) => {
+  const controller = new AbortController()
+  res.on('close', () => controller.abort())
+
+  const makeData = (glmNoThinking) => ({
+    model: provider.model,
+    stream: false,
+    temperature: 0.3,
+    max_tokens: 1200,
+    messages: body.messages,
+    ...(Array.isArray(body.tools) && body.tools.length
+      ? { tools: body.tools, tool_choice: body.tool_choice || 'auto' }
+      : {}),
+    ...(provider.id === 'glm' && !glmNoThinking ? { thinking: { type: 'disabled' } } : {}),
+  })
+
+  const requestUpstream = async (glmNoThinking) => {
+    const response = await fetch(provider.endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${key}`,
+        ...(key ? { Authorization: `Bearer ${key}` } : {}),
       },
-      body: JSON.stringify({
-        model: body.model || MODEL,
-        stream: true,
-        temperature: 0.2,
-        max_tokens: 1500,
-        messages: body.messages,
-        ...(Array.isArray(body.tools) && body.tools.length
-          ? { tools: body.tools, tool_choice: body.tool_choice || 'auto' }
-          : {}),
-      }),
+      body: JSON.stringify(makeData(glmNoThinking)),
       signal: controller.signal,
     })
+    const raw = await response.text()
+    let payload = null
+    try {
+      payload = raw ? JSON.parse(raw) : null
+    } catch (error) {
+      /* 有些网关返回纯文本错误 */
+    }
+    return { response, raw, payload }
+  }
+
+  let result
+  try {
+    result = await requestUpstream(false)
   } catch (error) {
+    if (controller.signal.aborted) return
     res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' })
-    res.end(JSON.stringify({ error: `连不上 DeepSeek：${error.message}` }))
+    res.end(JSON.stringify({ error: `连不上 ${provider.name}：${error.message}` }))
     return
   }
 
-  if (!upstream.ok || !upstream.body) {
-    const detail = await upstream.text().catch(() => '')
-    let message = `DeepSeek 返回 ${upstream.status}`
-    if (upstream.status === 401) message = 'API Key 无效或已失效，请重新填写'
-    else if (upstream.status === 402) message = '账户余额不足，去 DeepSeek 控制台充值后再试'
-    else if (upstream.status === 429) message = '请求太频繁了，等几秒再问'
-    else if (detail) message = `${message}：${detail.slice(0, 200)}`
-    res.writeHead(upstream.status === 200 ? 502 : upstream.status, {
-      'Content-Type': 'application/json; charset=utf-8',
-    })
+  // GLM 默认关闭 thinking；接口不接受该字段时去掉重试一次，不把它暴露成错误
+  if (provider.id === 'glm' && !result.response.ok && (result.response.status === 400 || result.response.status === 422)) {
+    try {
+      result = await requestUpstream(true)
+    } catch (error) {
+      if (controller.signal.aborted) return
+      res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify({ error: `连不上 ${provider.name}：${error.message}` }))
+      return
+    }
+  }
+
+  const { response, raw, payload } = result
+  if (!response.ok) {
+    const message = explainProxyStatus(response.status, payload, raw, provider)
+    res.writeHead(response.status, { 'Content-Type': 'application/json; charset=utf-8' })
     res.end(JSON.stringify({ error: message }))
     return
   }
+
+  const message = payload?.choices?.[0]?.message || {}
+  const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : []
+  const text = typeof message.content === 'string'
+    ? message.content
+    : Array.isArray(message.content)
+      ? message.content.map((part) => (typeof part === 'string' ? part : part?.text || '')).join('')
+      : ''
+  const finish = payload?.choices?.[0]?.finish_reason || (toolCalls.length ? 'tool_calls' : 'stop')
 
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -163,54 +274,15 @@ const handleReal = async (req, res, key, body) => {
     Connection: 'keep-alive',
   })
 
-  const reader = upstream.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      const lines = buffer.split('\n')
-      buffer = lines.pop() || ''
-      for (const line of lines) {
-        const trimmed = line.trim()
-        if (!trimmed.startsWith('data:')) continue
-        const payload = trimmed.slice(5).trim()
-        if (payload === '[DONE]') {
-          send(res, { done: true })
-          res.end()
-          return
-        }
-        try {
-          const parsed = JSON.parse(payload)
-          const choice = parsed.choices?.[0]
-          const delta = choice?.delta?.content
-          if (delta) send(res, { delta })
-          const calls = choice?.delta?.tool_calls
-          if (Array.isArray(calls)) {
-            send(res, {
-              tool: calls.map((call) => ({
-                index: call.index ?? 0,
-                id: call.id || undefined,
-                name: call.function?.name || undefined,
-                args: call.function?.arguments || '',
-              })),
-            })
-          }
-          if (choice?.finish_reason) send(res, { finish: choice.finish_reason })
-        } catch (error) {
-          /* 跳过解析不了的心跳包 */
-        }
-      }
-    }
-    send(res, { done: true })
-    res.end()
-  } catch (error) {
-    send(res, { error: `读取上游数据失败：${error.message}` })
-    res.end()
-  }
+  toolCalls.forEach((call, index) => {
+    const args = call.function?.arguments || ''
+    send(res, { tool: [{ index, id: call.id || `call_${Date.now()}_${index}`, name: call.function?.name }] })
+    if (args) send(res, { tool: [{ index, args: typeof args === 'string' ? args : JSON.stringify(args) }] })
+  })
+  if (text) await streamText(res, text)
+  send(res, { finish })
+  send(res, { done: true })
+  res.end()
 }
 
 const readBinary = (req, limit = 20_000_000) =>
@@ -276,7 +348,7 @@ const handleAsr = async (req, res) => {
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'content-type, x-deepseek-key, x-chat-mock',
+  'Access-Control-Allow-Headers': 'content-type, x-chat-mock, x-deepseek-key, x-api-key, x-api-provider, x-api-endpoint, x-api-model',
   'Access-Control-Max-Age': '86400',
 }
 
@@ -336,14 +408,14 @@ const middleware = async (req, res, next) => {
     return
   }
 
-  const key = String(req.headers['x-deepseek-key'] || process.env.DEEPSEEK_API_KEY || '').trim()
-  if (!key) {
+  const resolved = resolveProvider(req)
+  if (resolved.error) {
     res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' })
-    res.end(JSON.stringify({ error: '还没有配置 DeepSeek API Key' }))
+    res.end(JSON.stringify({ error: resolved.error }))
     return
   }
 
-  await handleReal(req, res, key, body)
+  await handleReal(req, res, resolved.provider, resolved.key, body)
 }
 
 export default function deepseekProxy() {

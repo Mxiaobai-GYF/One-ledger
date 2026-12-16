@@ -10,9 +10,11 @@ dist.lnk
 .env.local
 .env
 
-# 本地语音模型（体积大，用 scripts/fetch-vosk-model.ps1 下载）
+# 离线语音模型（体积大；标准档与 VAD 用 scripts/fetch-speech-models.ps1 拉取）
 tools/asr/
-android/app/src/main/assets/vosk-model.zip
+android/app/src/main/assets/OneLedger-1.2.0-standard-zh14m.zip
+android/app/src/main/assets/silero_vad.onnx
+android/app/src/main/assets/precise-model.zip
 
 # 打包好的 APK（体积大，需要时自己构建）
 builds/

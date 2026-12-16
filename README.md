@@ -8,10 +8,10 @@
 
 <p align="center">
   <a href="https://github.com/Mxiaobai-GYF/One-ledger"><img alt="stars" src="https://img.shields.io/github/stars/Mxiaobai-GYF/One-ledger?style=flat-square&color=5b8ba1"></a>
-  <img alt="version" src="https://img.shields.io/badge/version-1.0.2-2f6f7e?style=flat-square">
+  <img alt="version" src="https://img.shields.io/badge/version-1.2.0-2f6f7e?style=flat-square">
   <img alt="platform" src="https://img.shields.io/badge/platform-Web%20%7C%20Android-5b8ba1?style=flat-square">
-  <img alt="AI" src="https://img.shields.io/badge/AI-DeepSeek%20Function%20Calling-8a7fb5?style=flat-square">
-  <img alt="APK" src="https://img.shields.io/badge/APK-51.0%20MB-b489b3?style=flat-square">
+  <img alt="AI" src="https://img.shields.io/badge/AI-GLM%20%C2%B7%20DeepSeek%20%C2%B7%20%E8%87%AA%E5%AE%9A%E4%B9%89-8a7fb5?style=flat-square">
+  <img alt="APK" src="https://img.shields.io/badge/APK-46.9%20MB-b489b3?style=flat-square">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-9aa7ae?style=flat-square">
 </p>
 
@@ -32,8 +32,8 @@
 | 记一笔 | 点「+」→ 选类型 → 选分类 → 输金额 → 选日期 → 保存 | 说「昨天打车 38」，AI 填好全部字段并写入，说错了点撤销 |
 | 看账 | 自己翻页面、自己心算 | 问「这个月哪类花得最多」，直接给结论和数字 |
 | 改账 | 找到那笔 → 进详情 → 改 → 返回 | 说「把昨天那笔打车改成 45」，AI 找到那笔并改掉，可撤销 |
-| 输入方式 | 键盘 | 键盘 + 语音（安卓上完全离线） |
-| 模型 | 不可选 | DeepSeek 默认；换别的 OpenAI 兼容服务改一处配置即可 |
+| 输入方式 | 键盘 | 键盘 + 语音（安卓标准档内置离线、高精度按需下载） |
+| 模型 | 不可选 | 智谱 GLM（免费推荐）/ DeepSeek / 自定义 OpenAI 兼容服务，Key 分开保存 |
 
 ---
 
@@ -73,15 +73,20 @@ AI：已记一笔：交通 · ¥38.00 · 12-13 20:41
 
 每次提问前，把当前账本压成模型能读的文本：本月摘要、各月合计、逐月逐条明细（演示数据 765 条 / 约 1.1 万 token）。所以「上周吃饭花了多少」这种要真算的问题它答得出来，而不是编。
 
-### 4. 语音提问
+### 4. 语音提问（双档离线 + 系统兜底）
 
-- **安卓**：内置 Vosk 中文小模型（`vosk-model-small-cn-0.22`，随 APK 打包在 assets），首次启动后台解压，之后**完全离线**；CPU 架构不支持时自动回落到系统语音识别。
-- **网页**：录音 → WAV 编码 → 本机服务（sherpa-onnx，可选 whisper.cpp）识别成文字 → 自动发送。
+- **安卓 · 标准档（内置）**：中文流式 Zipformer 14M（约 20.9 MB 压缩包，解压约 25.4 MB）随 APK 打包，首次使用解压到应用私有目录，之后**边说边出字、完全离线**。点一下开始，说完再点一下结束。
+- **安卓 · 高精度档（按需下载）**：SenseVoiceSmall int8（约 153 MB 压缩包，解压约 229 MB），在设置里按需下载。按住说话、松手后识别并带标点；支持 Silero VAD 自动切句、断点续传、多下载源和 SHA-256 校验；可随时取消或删除，模型数据只存应用私有目录。
+- **系统语音兜底**：设备架构不支持、模型加载失败或识别报错时，自动改用手机自带语音引擎，并在界面上保留「已切换系统语音」的提示。
+- **网页**：浏览器录音 → WAV 编码 → 本机 `/api/asr`（sherpa-onnx，可选 whisper.cpp）识别成文字 → 自动发送。
 
 ### 5. 模型可换，没网也能用
 
-默认走 DeepSeek 官方接口（地址与模型名写在 `server/deepseek-proxy.mjs` 与 `src/native.js` 里，改一处就能换成 Kimi / 通义 / 本地 Ollama 等任何 OpenAI 兼容服务）。
-不填 Key 时自动退回**本地规则问答**：支持「本月 / 上个月 / 今天 / 昨天」四个时间范围，能回答收支结余、单个分类、最大开销、日均；问其它周期会明确说「本地只支持这四个范围」，不会拿本月数字糊弄你。
+- **智谱 GLM（免费 · 推荐）**：`glm-4.7-flash`，200K 上下文，支持 Function Calling；免费层限 1 并发，客户端对请求串行排队并防连点。
+- **DeepSeek**：`deepseek-chat`，旧版本的 DeepSeek Key 自动沿用。
+- **自定义**：任意 OpenAI 兼容接口，填接口地址与模型名即可（Kimi、通义、本机 Ollama / llama-server 等），本机服务可不填 Key；地址填到 `/v1` 会自动补 `/chat/completions`。
+- 每家的 Key 分开保存在本机 localStorage；不填当前服务商的 Key 时自动退回**本地规则问答**：支持「本月 / 上个月 / 今天 / 昨天」四个时间范围，能回答收支结余、单个分类、最大开销、日均；问其它周期会明确说「本地只支持这四个范围」，不会拿本月数字糊弄你。
+- 各服务商只读取回答正文 `content`，忽略 `reasoning_content` 等思考字段；DeepSeek 余额不足、Key 失效、限流与服务不可用分别给出对应提示。
 
 ---
 
@@ -121,20 +126,20 @@ AI：已记一笔：交通 · ¥38.00 · 12-13 20:41
 React 18 + Vite 6 ──► 单页前端（无 UI 框架，样式全在 src/styles.css）
       │
       ├── Web：/api/chat（SSE 流式）、/api/asr ──► server/*.mjs（Vite 插件）
-      │                                     └──► DeepSeek / sherpa-onnx
+      │                                     └──► GLM / DeepSeek / 自定义 · sherpa-onnx
       │
-      ├── Android：Capacitor 6 壳
-      │      ├── 直连 api.deepseek.com（CapacitorHttp，绕开 WebView 的 CORS）
-      │      ├── Vosk 离线语音（Java 插件，模型内置 assets）
-      │      └── 透明状态栏 + 返回键接管
-      │
+      └── Android：Capacitor 6 壳
+             ├── CapacitorHttp 直连所选服务商（绕开 WebView 的 CORS）
+             ├── sherpa-onnx 离线语音（Java 插件；标准档内置，高精度按需下载）
+             ├── 系统语音识别兜底（@capacitor-community/speech-recognition）
+             └── 透明状态栏 + 返回键接管
 ```
 
 | 层 | 选型 |
 | --- | --- |
 | 前端 | React 18、Vite 6、纯 CSS |
-| AI | DeepSeek `deepseek-chat`（Function Calling），OpenAI 兼容协议，换服务商改一处 baseURL |
-| 语音（安卓） | Vosk + Kaldi，`vosk-model-small-cn-0.22` |
+| AI | 智谱 GLM `glm-4.7-flash` / DeepSeek `deepseek-chat` / 自定义 OpenAI 兼容协议（Function Calling） |
+| 语音（安卓） | sherpa-onnx Android v2.0.2：流式 Zipformer 14M（标准）+ SenseVoiceSmall int8（高精度，按需下载）+ Silero VAD |
 | 语音（网页） | sherpa-onnx（可选 whisper.cpp） |
 | 壳 | Capacitor 6；安卓 SDK 34 + JDK 17 |
 
@@ -151,14 +156,14 @@ npm run dev            # http://127.0.0.1:5173
 
 第一次打开是空账本。想先看界面：首页右上角 `···` → **载入演示数据**（765 条、覆盖 12 个月的模拟记录，可随时清空）。
 
-要用 AI，在「设置 → 连接 DeepSeek API」填 Key（或给 dev server 设环境变量 `DEEPSEEK_API_KEY`）。Key 只存本机 localStorage，不填也能用，只是「问一问」退回本地规则回答。
+要用 AI，在「AI 与语音设置」里选服务商并填 Key（智谱 GLM 有免费额度，设置页有申领指引）；也可以在 `.env.local` 里给 dev server 设 `DEEPSEEK_API_KEY` 或 `GLM_API_KEY` / `ZHIPU_API_KEY`。Key 只存本机 localStorage，不填也能用，只是「问一问」退回本地规则回答。
 
 ```bash
 npm run build          # 产出 dist/（含 PWA manifest 与 Service Worker）
 npm run preview        # 预览构建结果
 ```
 
-构建产物可以直接部署到任意静态托管：手机浏览器打开后「添加到主屏幕」就是 App，断网也能记账。
+构建产物可以直接部署到任意静态托管：手机浏览器打开后「添加到主屏幕」就是 App，断网也能记账（AI 问答与本地语音识别需要本机/远程服务）。
 
 ## 安卓版
 
@@ -173,14 +178,15 @@ cd android && gradlew.bat assembleDebug     # 调试包
 
 - 工具链：JDK 17、Android SDK 34（platform 34 / build-tools 34.0.0）、Gradle 8.2.1。
 - 签名信息在 `android/keystore.properties`（不入库），密钥库请自行备份——丢了就发不了同签名升级包。
-- 语音模型不进仓库，首次构建先跑：
+- 离线语音资产不进仓库，首次构建先跑（标准档约 20 MB + VAD 约 0.6 MB）：
   ```powershell
-  powershell -ExecutionPolicy Bypass -File scripts/fetch-vosk-model.ps1
+  powershell -ExecutionPolicy Bypass -File scripts/fetch-speech-models.ps1
   ```
+- 高精度模型 ZIP（约 153 MB）作为发布资产上传，App 内按需下载并校验 SHA-256；可用 `tools/asr/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` 的 `model.int8.onnx` 与 `tokens.txt` 重新打包。
 
-已发布安装包：去 GitHub Releases（v1.0.2）下载 `OneLedger-1.0.2-release.apk`（51.0 MB，versionCode 5 / versionName 1.0.2，RSA-4096 正式签名，含离线语音模型，支持 arm64-v8a / armeabi-v7a）。自己构建的产物落在 `builds/`，该目录不提交进仓库。
+已发布安装包：去 GitHub Releases（v1.2.0）下载 `OneLedger-1.2.0-release.apk`（46.9 MB，versionCode 6 / versionName 1.2.0，RSA-4096 正式签名，内含标准档语音模型与 VAD，支持 arm64-v8a / armeabi-v7a）。高精度档模型另见同一 Release 的 `OneLedger-1.2.0-precise-model.zip`。自己构建的产物落在 `builds/`，该目录不提交进仓库。
 
-也可以在 [Releases](https://github.com/Mxiaobai-GYF/One-ledger/releases/latest) 直接下载 APK 与 sha256 校验文件。
+也可以在 [Releases](https://github.com/Mxiaobai-GYF/One-ledger/releases/latest) 直接下载 APK、高精度语音模型与各包的 sha256 校验文件。
 
 > 装到手机后，桌面图标名显示为「One记账」——这是安装包里的 `app_name`，按需求保留；应用内标题、文档与仓库统一叫 One Ledger。
 
@@ -189,25 +195,28 @@ cd android && gradlew.bat assembleDebug     # 调试包
 ## 隐私：数据在自己手里，但要知道边界
 
 - 账本存在**本机** localStorage，没有账号、没有云端数据库，卸载即清空。
-- 用 AI 时，为了让模型算出真实数字，会把**账本摘要与明细**发给所选模型服务商（默认 DeepSeek）。不想发就别填 Key，本地问答不联网。
-- API Key 只存本机：网页端经同源代理转发，安卓端由原生请求直连。
-- 语音识别在设备本地完成（安卓 Vosk / 网页本机服务），音频不上传。
+- 用 AI 时，为了让模型算出真实数字，会把**问题与必要的账本摘要/明细**发给所选服务商（智谱 GLM / DeepSeek / 你填的自定义地址）。不想发就别填 Key，本地规则问答不联网。
+- API Key 只存本机：网页端经同源代理转发，安卓端由原生请求直连；切换到其他服务商不会丢掉各家的 Key。
+- 语音识别：安卓标准档与高精度档在设备本地完成，音频不上传；触发系统语音兜底时由手机自带引擎处理，是否联网取决于系统/引擎；网页端音频只发到本机 `/api/asr` 服务。
+- 高精度模型下载会访问 GitHub Releases 及其备用镜像，只下载模型文件，不上传账本或音频。
 
 ---
 
 ## 目录结构
 
 ```
-src/                页面与逻辑：App.jsx、api.js、data.js、tools.js、voice.js、words.js、
-                    endpoints.js、icons.jsx、native.js、splash.jsx、DateTimePicker.jsx、
-                    RollingNumber.jsx、main.jsx
+src/                页面与逻辑：App.jsx、api.js、providers.js、data.js、tools.js、voice.js、
+                    words.js、endpoints.js、icons.jsx、native.js、speechModels.js、splash.jsx、
+                    DateTimePicker.jsx、RollingNumber.jsx、main.jsx
 src/styles.css      全部样式
-server/             Vite 中间件：deepseek-proxy.mjs（/api/chat）、asr.mjs、whisper.mjs
-android/            Capacitor 安卓工程（VoskSpeechPlugin、DeviceSupport、MainActivity）
+server/             Vite 中间件：deepseek-proxy.mjs（/api/chat，多服务商）、asr.mjs、whisper.mjs
+android/            Capacitor 安卓工程（SherpaSpeechPlugin、SherpaModels、ModelDownloadService、
+                    DeviceSupport、MainActivity）
 public/             PWA 资源（manifest、Service Worker、图标）
-scripts/            fetch-vosk-model.ps1（拉取离线语音模型）、fix-hosts-github.ps1、cdp.mjs
+scripts/            fetch-speech-models.ps1（拉取标准语音模型与 VAD）、fix-hosts-github.ps1、cdp.mjs
 docs/screenshots/   界面截图
 assets/             图标与启动图源文件
+迭代计划/           版本迭代规格（设计稿，不参与构建）
 ```
 
 ---

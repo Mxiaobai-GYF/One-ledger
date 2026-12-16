@@ -30,8 +30,8 @@ android {
         applicationId "com.one.ledger"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 5
-        versionName "1.0.2"
+        versionCode 6
+        versionName "1.2.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         // 只打真机用得到的架构，别把 mips/x86 的 jna 一起塞进去
         ndk {
@@ -41,6 +41,13 @@ android {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    packagingOptions {
+        // sherpa 的 native 库较大：以压缩形式放进 APK，安装时再解压，
+        // 控制安装包体积不超过旧版 1.0.2。
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
     buildTypes {
@@ -70,9 +77,9 @@ dependencies {
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
-    // 内置离线语音识别（Vosk / Kaldi），模型随 APK 打包在 assets 里
-    implementation 'com.alphacephei:vosk-android:0.3.47@aar'
-    implementation 'net.java.dev.jna:jna:5.13.0@aar'
+    // 内置离线语音识别（sherpa-onnx）：
+    // 标准流式 Zipformer 模型随 APK 打包，高精度 SenseVoice 模型按需下载
+    implementation 'com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v2.0.2'
 }
 
 apply from: 'capacitor.build.gradle'

@@ -16,14 +16,10 @@ public class MainActivity extends BridgeActivity {
   public void onCreate(Bundle savedInstanceState) {
     // 只有 arm 架构才有对应的离线语音库；其他架构不注册插件，
     // 前端发现插件不存在会自动回落到系统语音识别，不会闪退。
-    if (VoskSpeechPlugin.isDeviceSupported()) {
-      registerPlugin(VoskSpeechPlugin.class);
+    if (DeviceSupport.supportsOfflineModel()) {
+      registerPlugin(SherpaSpeechPlugin.class);
     }
     super.onCreate(savedInstanceState);
-    if (VoskSpeechPlugin.isDeviceSupported()) {
-      // 装好后立刻在后台解压模型，等用户第一次点麦克风时基本已经就绪
-      new Thread(() -> VoskSpeechPlugin.warmUp(getApplicationContext(), "vosk-model-small-cn-0.22")).start();
-    }
     applyEdgeToEdge();
     pushStatusBarInset(0);
   }

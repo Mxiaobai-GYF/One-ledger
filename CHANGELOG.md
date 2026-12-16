@@ -2,6 +2,35 @@
 
 本文件记录每个正式版本的变化。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## v1.2.0 — 2026-12-16
+
+一次幅度较大的版本：AI 从单一服务商升级为**多服务商 + 自定义接口**，安卓语音从 Vosk 换成 **sherpa-onnx 双档离线识别**，并重做了 AI 与语音设置页。账本存储键与数据格式不变，升级不丢账目。
+
+### AI 与语音设置
+
+- **三家服务商**：新增智谱 GLM（`glm-4.7-flash`，免费推荐、200K 上下文、支持 Function Calling）与「自定义（OpenAI 兼容）」；DeepSeek 继续保留。
+- 每个服务商的 API Key **分开保存**在本机，切换服务商不会丢别家的配置；旧版 DeepSeek Key 首次打开设置时自动迁移。
+- 当前服务商不填 Key 也可使用，AI 问答自动退回本地规则；本机自定义服务（Ollama / llama-server 等）可不填 Key，地址只填到 `/v1` 时自动补 `/chat/completions`。
+- 设置页改为可点击的服务商卡片，并带各服务商说明、Key 显隐按钮与申领指引（智谱免费 Key 的注册步骤）。
+- 兼容 OpenAI 兼容协议的 `tools` 调用与流式/非流式响应；只读取回答 `content`，忽略 `reasoning_content`；对余额不足、Key 失效、限流、服务不可用分别提示。
+
+### 语音（安卓）
+
+- 移除 Vosk，接入 **sherpa-onnx Android v2.0.2**。
+- **标准档**：中文流式 Zipformer 14M（压缩包约 20.9 MB）内置 APK，边说边出字、完全离线，首次使用解压到私有目录；点一下开始、再点一下结束。
+- **高精度档**：SenseVoiceSmall int8（压缩包约 153 MB，解压约 229 MB）在设置页按需下载；按住说话、松手识别并带标点，支持 Silero VAD 自动切句、进度/速度显示、暂停/继续、取消与重新下载、多下载源自动重试、SHA-256 校验、仅 Wi-Fi 提示；已下载的模型可随时删除。
+- 下载使用应用私有前台服务（带进度通知，Android 8+ 注册通知渠道），不经过 WebView 内存缓存；模型只存应用私有目录。
+- 设备架构不支持、模型未就绪、加载失败或识别报错时自动改用系统语音识别，并保留原因提示。
+- 语音提问统一走新的双档逻辑：离线识别完成后仍沿用「识别 → 填入并发送」的流程；语音按钮的状态提示、进度文案同步更新。
+
+### 工程与发布
+
+- versionCode 6 / versionName 1.2.0；正式 APK 46.9 MB（49,148,853 字节），RSA-4096 签名与 1.0.2 相同证书，支持 arm64-v8a / armeabi-v7a。
+- 下载：`OneLedger-1.2.0-release.apk`（sha256 `a3f299564efa7f5d4ab464c0dc647811105c1f9e1a1d20c7d9bdbd3d60b7c594`）、`OneLedger-1.2.0-web.zip`（sha256 `1df36a9f6da5ed6b8acf6c72dff9b5109848e470f7f4774d5e24cdc154350c3a`）、高精度语音模型 `OneLedger-1.2.0-precise-model.zip`（sha256 `458e53119713252cf905f7dc70c842fd8632b4f2b748dd4d5b6ee1617262f476`）。
+- 新增 `scripts/fetch-speech-models.ps1` 准备标准档模型与 Silero VAD；`fetch-vosk-model.ps1` 保留为转向新脚本的兼容入口。
+- `README.md` 更新为多服务商、双档语音与 v1.2.0 构建/下载说明。
+- 数据仍存 `localStorage` 的 `ledger.records.v3`，无迁移步骤。
+
 ## v1.0.2 — 2026-12-15
 
 一次体验向的小版本：不增加新的记账功能，把「数字变化、选时间、开屏」这三个每天都会碰到的瞬间做得更顺手。

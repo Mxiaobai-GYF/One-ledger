@@ -24,6 +24,8 @@ allprojects {
         // 国内网络下 Maven Central 常常很慢，加两个镜像兜底
         maven { url 'https://maven.aliyun.com/repository/public' }
         maven { url 'https://maven.aliyun.com/repository/google' }
+        // sherpa-onnx 的 Android AAR 发布在 JitPack
+        maven { url 'https://jitpack.io' }
     }
 }
 
