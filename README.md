@@ -187,6 +187,8 @@ cd android && gradlew.bat assembleDebug     # 调试包
 产物：`android/app/build/outputs/apk/release/app-release.apk`。
 
 - 工具链：JDK 17、Android SDK 34（platform 34 / build-tools 34.0.0）、Gradle 8.2.1。
+- Gradle Wrapper 首次运行会自动从官方源 `services.gradle.org` 下载 Gradle 8.2.1（`gradle-8.2.1-all.zip`，约 193 MB），无需本机预装 Gradle；
+  离线或国内网络较慢时（可选）：提前备好 `gradle-8.2.1-all.zip` 放入 `~/.gradle/wrapper/dists/gradle-8.2.1-all/<哈希>/` 缓存目录，Wrapper 会直接复用。
 - 签名信息在 `android/keystore.properties`（不入库），密钥库请自行备份——丢了就发不了同签名升级包。
 - 离线语音资产不进仓库，首次构建先跑（标准档约 20 MB + VAD 约 0.6 MB）：
   ```powershell

@@ -23,14 +23,27 @@ $files = @(
 if (-not (Test-Path $standardZip)) {
   $missing = @($files | Where-Object { -not (Test-Path (Join-Path $modelDir $_)) })
   if ($missing.Count -gt 0) {
+    # 显式使用 Windows 自带的 bsdtar（支持 .tar.bz2）；不依赖 PATH，
+    # 因为 PATH 里 Git 的 /usr/bin/tar 会抢先并在 bzip2 上失败。
+    $tar = Join-Path $env:SystemRoot 'System32/tar.exe'
+    if (-not (Test-Path $tar)) {
+      throw "未找到系统自带的 tar.exe：$tar（需要 Windows 10 1803 及以上）"
+    }
     $modelUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$modelName.tar.bz2"
     $downloadDir = Join-Path $root '.tmp/speech-model'
     New-Item -ItemType Directory -Force -Path $downloadDir | Out-Null
     $archive = Join-Path $downloadDir "$modelName.tar.bz2"
     Write-Host "下载标准语音模型：$modelUrl"
     Invoke-WebRequest -Uri $modelUrl -OutFile $archive
-    & tar.exe -xjf $archive -C $downloadDir
-    if ($LASTEXITCODE -ne 0) { throw '解压标准语音模型失败（需要系统自带 tar.exe）' }
+    # 压缩包顶层目录即 $modelName，直接解压到 tools/asr，使 tools/asr/<modelName>/ 成立
+    $modelRoot = Split-Path -Parent $modelDir
+    New-Item -ItemType Directory -Force -Path $modelRoot | Out-Null
+    & $tar -xjf $archive -C $modelRoot
+    if ($LASTEXITCODE -ne 0) { throw "解压标准语音模型失败（$tar 返回 $LASTEXITCODE）：$archive" }
+    $missing = @($files | Where-Object { -not (Test-Path (Join-Path $modelDir $_)) })
+    if ($missing.Count -gt 0) {
+      throw "解压后仍缺少模型文件：$($missing -join ', ')（目录：$modelDir）"
+    }
   }
   $paths = $files | ForEach-Object { Join-Path $modelDir $_ }
   Compress-Archive -Path $paths -DestinationPath $standardZip -CompressionLevel Optimal
