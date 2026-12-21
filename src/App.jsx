@@ -36,6 +36,16 @@ import {
 } from './providers.js'
 import { HIGH_MODEL } from './speechModels.js'
 import SettingsPage from './SettingsPage.jsx'
+import NotificationReview from './NotificationReview.jsx'
+import { createNotifyStore } from './notifyStore.js'
+import {
+  ackNotify,
+  drainNotify,
+  getNotifyStatus,
+  notifyAvailable,
+  openNotifySettings,
+  setNotifyEnabled,
+} from './notifyNative.js'
 import {
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
@@ -412,6 +422,13 @@ export default function App() {
     import('@capacitor/app')
       .then(({ App: CapApp }) =>
         CapApp.addListener('backButton', () => {
+          if (reviewOpenRef.current) {
+            setReviewOpen(false)
+            const count = confirmedNotifyRef.current
+            confirmedNotifyRef.current = 0
+            if (count > 0) setToast(`已入账 ${count} 笔`)
+            return
+          }
           if (settingsCloseRef.current) {
             settingsCloseRef.current()
             return
@@ -636,6 +653,234 @@ export default function App() {
     return () => window.clearTimeout(timer)
   }, [toast])
 
+  // ---- 通知自动记账：待确认 / 最近删除 / 权限状态 ----
+  const notifyStoreRef = useRef(null)
+  if (!notifyStoreRef.current) notifyStoreRef.current = createNotifyStore()
+  const notifyStore = notifyStoreRef.current
+  const [pendingNotify, setPendingNotify] = useState(() => notifyStore.getPending())
+  const [trashNotify, setTrashNotify] = useState(() => notifyStore.getTrash())
+  const [droppedNotify, setDroppedNotify] = useState(() => notifyStore.getDroppedCount())
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const [notifyStatus, setNotifyStatus] = useState({ granted: false, enabled: false })
+  const [notifyBusy, setNotifyBusy] = useState(false)
+  const recordsRef = useRef(records)
+  recordsRef.current = records
+  const reviewOpenRef = useRef(false)
+  reviewOpenRef.current = reviewOpen
+  const settingsOpenRef = useRef(false)
+  settingsOpenRef.current = Boolean(settings)
+  const splashOffRef = useRef(false)
+  splashOffRef.current = splash === 'off'
+  const confirmedNotifyRef = useRef(0)
+  const drainingRef = useRef(false)
+
+  const refreshNotifyState = useCallback(() => {
+    setPendingNotify(notifyStore.getPending())
+    setTrashNotify(notifyStore.getTrash())
+    setDroppedNotify(notifyStore.getDroppedCount())
+  }, [notifyStore])
+
+  const refreshNotifyStatus = useCallback(async () => {
+    if (!notifyAvailable()) {
+      setNotifyStatus({ granted: false, enabled: false })
+      return
+    }
+    const status = await getNotifyStatus()
+    setNotifyStatus(status)
+  }, [])
+
+  const openReviewNow = useCallback(() => {
+    if (!reviewOpenRef.current) confirmedNotifyRef.current = 0
+    const latest = notifyStore.getPending().reduce((max, item) => Math.max(max, Number(item.createdAt) || 0), 0)
+    notifyStore.setLastViewAt(Math.max(Date.now(), latest))
+    setReviewOpen(true)
+  }, [notifyStore])
+
+  const closeNotifyReview = useCallback(() => {
+    setReviewOpen(false)
+    const count = confirmedNotifyRef.current
+    confirmedNotifyRef.current = 0
+    if (count > 0) setToast(`已入账 ${count} 笔`)
+  }, [])
+
+  const runNotifyDrain = useCallback(
+    async (trigger) => {
+      if (!notifyAvailable()) return
+      if (drainingRef.current) return
+      drainingRef.current = true
+      try {
+        const result = await drainNotify()
+        if (result.items.length) {
+          // 先把条目持久化进 localStorage 待确认容器，确认写成功后才 ack 原生队列；
+          // 写入失败或中途被杀时原生队列保持原样，下次启动重试（重复条目由 apply 内 isDuplicatePush 挡住）
+          const ingested = notifyStore.ingest(result.items, recordsRef.current, Date.now())
+          if (ingested.persisted !== false) {
+            await ackNotify(result.items.map((item) => item && item.id).filter(Boolean))
+          }
+        }
+        refreshNotifyState()
+        const pending = notifyStore.getPending()
+        if (!pending.length) return
+        if (trigger === 'startup') {
+          openReviewNow()
+        } else if (notifyStore.hasNewSinceLastView() && !settingsOpenRef.current) {
+          openReviewNow()
+        }
+      } catch (error) {
+        /* 原生插件不可用时静默 */
+      } finally {
+        drainingRef.current = false
+      }
+    },
+    [notifyStore, refreshNotifyState, openReviewNow],
+  )
+
+  // 冷启动：等开屏结束再 drain，容器里有待确认就自动弹
+  useEffect(() => {
+    if (!native || splash !== 'off') return undefined
+    let alive = true
+    const boot = async () => {
+      notifyStore.pruneTrash(Date.now())
+      if (!alive) return
+      refreshNotifyState()
+      await refreshNotifyStatus()
+      if (!alive) return
+      await runNotifyDrain('startup')
+    }
+    boot()
+    return () => {
+      alive = false
+    }
+  }, [native, splash, notifyStore, refreshNotifyState, refreshNotifyStatus, runNotifyDrain])
+
+  // 回到前台：刷新状态；只有容器里出现新通知才自动弹（不重复打扰）
+  useEffect(() => {
+    if (!native) return undefined
+    let handle = null
+    let dead = false
+    const onWake = () => {
+      if (document.visibilityState === 'hidden') return
+      if (!splashOffRef.current) return
+      refreshNotifyStatus()
+      runNotifyDrain('resume')
+    }
+    const onVisibility = () => onWake()
+    document.addEventListener('visibilitychange', onVisibility)
+    import('@capacitor/app')
+      .then(({ App: CapApp }) =>
+        CapApp.addListener('appStateChange', ({ isActive }) => {
+          if (isActive) onWake()
+        }),
+      )
+      .then((created) => {
+        if (dead) created?.remove?.()
+        else handle = created
+      })
+      .catch(() => {})
+    return () => {
+      dead = true
+      document.removeEventListener('visibilitychange', onVisibility)
+      handle?.remove?.()
+    }
+  }, [native, refreshNotifyStatus, runNotifyDrain])
+
+  // 待确认被清空（最后一笔录入或丢弃后）自动关闭并提示
+  useEffect(() => {
+    if (!reviewOpen || pendingNotify.length > 0) return
+    setReviewOpen(false)
+    const count = confirmedNotifyRef.current
+    confirmedNotifyRef.current = 0
+    if (count > 0) setToast(`已入账 ${count} 笔`)
+  }, [reviewOpen, pendingNotify.length])
+
+  const confirmNotify = useCallback(
+    (id, draft) => {
+      const entry = notifyStore.getPending().find((item) => item.id === id)
+      if (!entry) return
+      const record = {
+        id: `n${Date.now()}n${Math.floor(Math.random() * 1000).toString(36)}`,
+        kind: draft.direction,
+        cat: draft.category,
+        amount: Math.round(Number(draft.amount) * 100) / 100,
+        date: entry.date,
+        time: entry.timeText || '00:00',
+        note: entry.merchant || '',
+        source: 'notification',
+      }
+      const next = [record, ...recordsRef.current]
+      recordsRef.current = next
+      setRecords(next)
+      notifyStore.removePending(id, next)
+      refreshNotifyState()
+      confirmedNotifyRef.current += 1
+      tapHaptic('light')
+    },
+    [notifyStore, refreshNotifyState],
+  )
+
+  const discardNotify = useCallback(
+    (id) => {
+      const res = notifyStore.discardPending(id, recordsRef.current, Date.now())
+      refreshNotifyState()
+      if (res.ok) tapHaptic('light')
+    },
+    [notifyStore, refreshNotifyState],
+  )
+
+  const patchNotifyDraft = useCallback(
+    (id, patch) => {
+      notifyStore.updatePending(id, patch, recordsRef.current)
+      refreshNotifyState()
+    },
+    [notifyStore, refreshNotifyState],
+  )
+
+  const enableNotify = useCallback(
+    async (enabled) => {
+      setNotifyBusy(true)
+      try {
+        const result = await setNotifyEnabled(enabled)
+        await refreshNotifyStatus()
+        if (result === null) setToast('设置没有成功，请重试')
+        else setToast(enabled ? '已开启自动记账' : '已关闭自动记账')
+      } finally {
+        setNotifyBusy(false)
+      }
+    },
+    [refreshNotifyStatus],
+  )
+
+  const openNotifyAuth = useCallback(async () => {
+    const ok = await openNotifySettings()
+    if (!ok) setToast('没有找到系统的通知使用权页面')
+    return ok
+  }, [])
+
+  const restoreNotify = useCallback(
+    (id) => {
+      const res = notifyStore.restoreFromTrash(id, recordsRef.current)
+      refreshNotifyState()
+      if (res.ok) {
+        setToast('已恢复到待确认')
+        tapHaptic('light')
+      } else if (res.reason === 'full') {
+        setToast('待确认已满 200 条，先处理几笔再恢复')
+      } else {
+        setToast('这条已超过 7 天或不存在')
+      }
+    },
+    [notifyStore, refreshNotifyState],
+  )
+
+  const purgeNotify = useCallback(
+    (id) => {
+      notifyStore.purgeFromTrash(id)
+      refreshNotifyState()
+      setToast('已彻底删除')
+    },
+    [notifyStore, refreshNotifyState],
+  )
+
   const period = useMemo(() => periodOf(kind, anchor), [kind, anchor])
   const homePeriod = useMemo(() => periodOf('month', todayISO), [])
   const homeRecords = useMemo(() => inPeriod(records, homePeriod), [records, homePeriod])
@@ -692,6 +937,15 @@ export default function App() {
       {splash !== 'off' && <Splash key={splashKey} phase={splash} onSkip={skipSplash} />}
       {/* 透明状态栏下的一层柔化，保证内容滚到底下时时钟依然看得清 */}
       <div className="status-scrim" aria-hidden="true" />
+
+      {native && notifyStatus.enabled && !notifyStatus.granted && splash === 'off' ? (
+        <div className="notify-revoked" role="status">
+          <span>自动记账已暂停：通知使用权被关闭，请重新授权。</span>
+          <button type="button" className="notify-revoked__btn" onClick={openNotifyAuth}>
+            重新授权
+          </button>
+        </div>
+      ) : null}
 
       <Sidebar
         page={page}
@@ -927,6 +1181,18 @@ export default function App() {
         <UpdateSheet release={updates.sheet.release} onClose={updates.closeSheet} onLater={updates.dismissVersion} />
       )}
 
+      {reviewOpen && pendingNotify.length > 0 ? (
+        <NotificationReview
+          entries={pendingNotify}
+          records={records}
+          droppedCount={droppedNotify}
+          onConfirm={confirmNotify}
+          onDiscard={discardNotify}
+          onDraftChange={patchNotifyDraft}
+          onClose={closeNotifyReview}
+        />
+      ) : null}
+
       {settings && (
         <SettingsPage
           group={settings.group}
@@ -949,6 +1215,17 @@ export default function App() {
           onClose={closeSettings}
           closeRef={settingsCloseRef}
           toast={toast}
+          notifyStatus={notifyStatus}
+          notifyPendingCount={pendingNotify.length}
+          notifyTrash={trashNotify}
+          notifyDroppedCount={droppedNotify}
+          notifyBusy={notifyBusy}
+          onNotifyEnable={enableNotify}
+          onNotifyRefresh={refreshNotifyStatus}
+          onNotifyOpenAuth={openNotifyAuth}
+          onNotifyOpenReview={openReviewNow}
+          onNotifyRestore={restoreNotify}
+          onNotifyPurge={purgeNotify}
         />
       )}
     </div>

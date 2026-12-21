@@ -9,6 +9,7 @@ import {
 } from './providers.js'
 import { HIGH_MODEL } from './speechModels.js'
 import { openExternalLink } from './native.js'
+import { money } from './data.js'
 
 const GROUPS = [
   { id: 'ai', label: 'AI' },
@@ -84,6 +85,17 @@ export default function SettingsPage({
   onClose,
   closeRef,
   toast,
+  notifyStatus = { granted: false, enabled: false },
+  notifyPendingCount = 0,
+  notifyTrash = [],
+  notifyDroppedCount = 0,
+  notifyBusy = false,
+  onNotifyEnable,
+  onNotifyRefresh,
+  onNotifyOpenAuth,
+  onNotifyOpenReview,
+  onNotifyRestore,
+  onNotifyPurge,
 }) {
   const [tab, setTab] = useState(group)
   const [chosen, setChosen] = useState(providerId)
@@ -99,6 +111,73 @@ export default function SettingsPage({
   const [mode, setMode] = useState(asrMode)
   const [visible, setVisible] = useState(false)
   const [formError, setFormError] = useState('')
+
+  // ---- 自动记账：首次开启引导（null | intro | waiting | denied） ----
+  const [notifyGuide, setNotifyGuide] = useState(null)
+  const notifyGuideRef = useRef(null)
+  notifyGuideRef.current = notifyGuide
+  const notifyStatusRef = useRef(notifyStatus)
+  notifyStatusRef.current = notifyStatus
+  const onNotifyEnableRef = useRef(onNotifyEnable)
+  onNotifyEnableRef.current = onNotifyEnable
+  const onNotifyRefreshRef = useRef(onNotifyRefresh)
+  onNotifyRefreshRef.current = onNotifyRefresh
+
+  // 从系统「通知使用权」页返回：刷新状态；若还在等待授权就给出结果
+  useEffect(() => {
+    if (!native) return undefined
+    let timer = 0
+    const onReturn = () => {
+      if (document.visibilityState === 'hidden') return
+      onNotifyRefreshRef.current?.()
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        if (notifyGuideRef.current !== 'waiting') return
+        if (notifyStatusRef.current.granted) {
+          setNotifyGuide(null)
+          onNotifyEnableRef.current?.(true)
+        } else {
+          setNotifyGuide('denied')
+        }
+      }, 600)
+    }
+    document.addEventListener('visibilitychange', onReturn)
+    window.addEventListener('focus', onReturn)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onReturn)
+      window.removeEventListener('focus', onReturn)
+    }
+  }, [native])
+
+  // 等待授权期间，状态一旦变为已授权就自动开启开关并关闭引导
+  useEffect(() => {
+    if (notifyGuide !== 'waiting' || !notifyStatus.granted) return
+    setNotifyGuide(null)
+    onNotifyEnable?.(true)
+  }, [notifyGuide, notifyStatus.granted, onNotifyEnable])
+
+  const toggleNotify = () => {
+    if (notifyBusy) return
+    if (notifyStatus.enabled) {
+      onNotifyEnable?.(false)
+      return
+    }
+    if (notifyStatus.granted) {
+      onNotifyEnable?.(true)
+      return
+    }
+    setNotifyGuide('intro')
+  }
+
+  const goAuth = async () => {
+    const ok = await onNotifyOpenAuth?.()
+    if (ok === false) {
+      setNotifyGuide(null)
+      return
+    }
+    setNotifyGuide('waiting')
+  }
 
   const [reduce] = useState(prefersReduced)
   const [phase, setPhase] = useState('enter')
@@ -633,12 +712,124 @@ export default function SettingsPage({
           {tab === 'auto' ? (
             <section className="settings-section" aria-label="自动记账">
               <h3 className="settings-section__title">自动记账</h3>
-              <div className="settings-placeholder">
-                <strong>通知自动记账 · 下一轮接入</strong>
-                <p>
-                  通知自动记账将在下一轮接入：监听微信/支付宝支付通知 → 待确认 → 手动确认入账。当前版本尚未启用。
-                </p>
-              </div>
+
+              {!native ? (
+                <div className="settings-placeholder">
+                  <strong>自动记账仅在安卓 App 内可用</strong>
+                  <p>
+                    网页版读不到手机通知。在安卓 App 里开启后，会用本机「通知使用权」识别微信 / 支付宝的支付通知，解析结果先放进待确认，等你确认后才记账。
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="notify-setting">
+                    <div className="notify-setting__row">
+                      <div className="notify-setting__label">
+                        <strong>通知自动记账</strong>
+                        <p>监听微信 / 支付宝的支付通知并解析成待确认条目；全程在本机完成，不上传网络。</p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={notifyStatus.enabled}
+                        aria-label="通知自动记账开关"
+                        disabled={notifyBusy}
+                        className={`switch${notifyStatus.enabled ? ' is-on' : ''}`}
+                        onClick={toggleNotify}
+                      >
+                        <span className="switch__knob" />
+                      </button>
+                    </div>
+
+                    {notifyStatus.enabled && !notifyStatus.granted ? (
+                      <div className="notify-setting__alert" role="alert">
+                        <strong>自动记账已暂停：通知使用权被关闭了</strong>
+                        <p>可能是系统清理了权限，或你在系统设置里关掉了。点「重新授权」去系统页面打开开关，回来会自动恢复，不用重新开总开关。</p>
+                        <button type="button" className="dialog__ghost notify-setting__auth-btn" onClick={goAuth}>
+                          重新授权
+                        </button>
+                      </div>
+                    ) : null}
+
+                    {!notifyStatus.granted && !notifyStatus.enabled ? (
+                      <p className="settings-hint">开启前需要先授予系统「通知使用权」，按引导操作即可。</p>
+                    ) : null}
+                  </div>
+
+                  <div className="notify-setting__block">
+                    <div className="notify-setting__line">
+                      <span>待确认</span>
+                      <button
+                        type="button"
+                        className="text-link notify-setting__review"
+                        onClick={() => onNotifyOpenReview?.()}
+                        disabled={notifyPendingCount === 0}
+                      >
+                        {notifyPendingCount > 0 ? `${notifyPendingCount} 条待确认 · 去处理` : '没有待确认的通知'}
+                      </button>
+                    </div>
+                    <p className="settings-hint">解析后的通知先放在待确认里，核对金额和分类、点「录入」后才会写进账本。</p>
+                    {notifyDroppedCount > 0 ? (
+                      <p className="notify-setting__warn">
+                        待确认最多保留 200 条，已有 {notifyDroppedCount} 条更早的通知因超出上限被丢弃。
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <div className="notify-setting__block">
+                    <div className="notify-setting__line">
+                      <span>最近删除</span>
+                      <em className="notify-setting__count">{notifyTrash.length} 条</em>
+                    </div>
+                    <p className="settings-hint">在待确认里点「丢弃」的通知会在这里保留 7 天，可恢复到待确认或彻底删除。</p>
+                    {notifyTrash.length ? (
+                      <ul className="notify-trash">
+                        {notifyTrash.map((item) => (
+                          <li key={item.id} className="notify-trash__item">
+                            <div className="notify-trash__info">
+                              <strong>
+                                {item.direction === 'income' ? '+' : item.direction === 'expense' ? '−' : ''}¥
+                                {item.amount != null && Number.isFinite(Number(item.amount))
+                                  ? money(Number(item.amount))
+                                  : '—'}
+                              </strong>
+                              <span>
+                                {item.source === 'alipay' ? '支付宝' : item.source === 'wechat' ? '微信支付' : '通知'}
+                                {item.merchant ? ` · ${item.merchant}` : ''} · {item.date} {item.timeText}
+                              </span>
+                            </div>
+                            <div className="notify-trash__actions">
+                              <button
+                                type="button"
+                                className="dialog__ghost notify-trash__btn"
+                                onClick={() => onNotifyRestore?.(item.id)}
+                              >
+                                恢复
+                              </button>
+                              <button
+                                type="button"
+                                className="dialog__ghost notify-trash__btn notify-trash__btn--danger"
+                                onClick={() => onNotifyPurge?.(item.id)}
+                              >
+                                彻底删除
+                              </button>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="settings-hint">最近没有丢弃过通知。</p>
+                    )}
+                  </div>
+
+                  <ul className="notify-notes">
+                    <li>只监听「微信」和「支付宝」两个应用的通知，其他应用的通知直接忽略。</li>
+                    <li>只识别支付结果类通知；营销、优惠券、未支付类的通知会被过滤掉。</li>
+                    <li>通知原文与解析结果只保存在本机，不会上传到任何服务器。</li>
+                    <li>通知使用权在系统设置「通知使用权」页面里管理；关掉后回到 App 会提示重新授权。</li>
+                  </ul>
+                </>
+              )}
             </section>
           ) : null}
 
@@ -691,6 +882,66 @@ export default function SettingsPage({
           </div>
         ) : null}
       </div>
+
+      {notifyGuide ? (
+        <div className="overlay overlay--center notify-guide" role="presentation">
+          <div className="dialog notify-guide__dialog" role="dialog" aria-modal="true" aria-label="开启通知自动记账">
+            {notifyGuide === 'intro' ? (
+              <>
+                <h2 className="dialog__title">开启通知自动记账</h2>
+                <ul className="dialog__steps notify-guide__steps">
+                  <li>点「去开启」后系统会打开「通知使用权」页面，在列表里找到「One记账」并打开开关。</li>
+                  <li>只读取微信、支付宝的支付结果通知，其他通知忽略；原文与解析结果只存在本机，不上传网络。</li>
+                  <li>解析出的条目先放进「待确认」，你核对金额和分类、点「录入」后才会写进账本。</li>
+                </ul>
+                <div className="dialog__actions notify-guide__actions">
+                  <button type="button" className="dialog__ghost notify-guide__cancel" onClick={() => setNotifyGuide(null)}>
+                    取消
+                  </button>
+                  <button type="button" className="dialog__btn dialog__btn--primary notify-guide__go" onClick={goAuth}>
+                    去开启
+                  </button>
+                </div>
+              </>
+            ) : null}
+
+            {notifyGuide === 'waiting' ? (
+              <>
+                <h2 className="dialog__title">等待开启通知使用权</h2>
+                <p className="dialog__hint notify-guide__text">
+                  已为你打开系统设置：找到「One记账」→ 打开「通知使用权」开关。完成后直接切回 App，会自动检测并开启自动记账。
+                </p>
+                <div className="dialog__actions notify-guide__actions">
+                  <button type="button" className="dialog__ghost notify-guide__cancel" onClick={() => setNotifyGuide(null)}>
+                    取消
+                  </button>
+                  <button type="button" className="dialog__btn dialog__btn--primary notify-guide__go" onClick={goAuth}>
+                    再打开一次设置
+                  </button>
+                </div>
+              </>
+            ) : null}
+
+            {notifyGuide === 'denied' ? (
+              <>
+                <h2 className="dialog__title">还差一步</h2>
+                <p className="dialog__hint notify-guide__text">
+                  没有检测到「通知使用权」已开启。需要先给 One记账 授予通知使用权，自动记账才能工作。
+                </p>
+                <div className="dialog__actions notify-guide__actions">
+                  <button type="button" className="dialog__ghost notify-guide__cancel" onClick={() => setNotifyGuide(null)}>
+                    稍后再说
+                  </button>
+                  <button type="button" className="dialog__btn dialog__btn--primary notify-guide__go" onClick={goAuth}>
+                    重新去开启
+                  </button>
+                </div>
+              </>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
       {toastNode}
     </div>
   )
