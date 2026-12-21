@@ -1,3 +1,5 @@
+> **状态**：已落地于 v1.2.0，交互细节以 v1.2.1 为准
+
 # One记账 版本迭代规格：多服务商 API 接入 + 语音模型本地双档
 
 > 背景：当前版本 AI 只接 DeepSeek（`src/native.js` 里 endpoint 与模型名写死，Key 存 `ledger.deepseek.key`），

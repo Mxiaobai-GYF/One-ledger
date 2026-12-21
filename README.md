@@ -225,9 +225,14 @@ android/            Capacitor 安卓工程（SherpaSpeechPlugin、SherpaModels�
                     UpdaterPlugin、DeviceSupport、MainActivity）
 public/             PWA 资源（manifest、Service Worker、图标）
 scripts/            fetch-speech-models.ps1（拉取标准语音模型与 VAD）、fix-hosts-github.ps1、cdp.mjs
-docs/screenshots/   界面截图
+docs/               历史资料：记账APP开发规格.md（历史规格·已过期，以 README/CHANGELOG/v1.2.1 为准）、
+                    screenshots/ 界面截图
 assets/             图标与启动图源文件
-迭代计划/           版本迭代规格（设计稿，不参与构建）
+审查报告/           One Ledger 三次核查报告.md（基线 v1.0.0 的历史核查记录，所列修复已于 v1.0.1 落地）
+迭代计划/           版本迭代规格（设计稿，不参与构建）：
+                    One记账-版本迭代规格-多服务商与语音双档.md（已落地于 v1.2.0）
+                    One记账-v2.0.0开发指南-通知自动记账与设置集中.md（待开发）
+                    One记账-本地备份导出规格.md（待开发）
 ```
 
 ---
