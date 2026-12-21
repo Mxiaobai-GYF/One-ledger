@@ -1,4 +1,4 @@
-import { CATEGORIES, categoryOf, groupByDay, money, periodOf, inPeriod, sum, byType } from './data.js'
+import { CATEGORIES, categoryOf, categoryTotals, groupByDay, money, periodOf, inPeriod, sum, byType } from './data.js'
 import { apiUrl } from './endpoints.js'
 import { isNative, nativeChat } from './native.js'
 import { readKey, saveKey, providerConfig, PROVIDERS } from './providers.js'
@@ -15,7 +15,7 @@ const money2 = (value) => {
 }
 
 /**
- * 把全部账目压成模型能读的纯文本：先按月给汇总，再逐条列明细。
+ * 把全部账目压成模型能读的纯文本：先给本月摘要/各月合计，再按月给分类汇总，最后逐条列明细。
  * 目前演示数据 ~800 条、约 1.5 万 token，deepseek-chat 的 64k 上下文放得下；
  * 真正记账几千条以上时再改成按月分片查询。
  */
@@ -62,6 +62,20 @@ export const buildDataset = (records, today) => {
     .join('；')
   lines.push(`## 各月合计：${totals || '暂无'}`)
 
+  // 每月分类汇总（收支分开，与统计页饼图同源：byType + categoryTotals），按月从早到晚
+  ;[...keys].reverse().forEach((key) => {
+    const rows = monthOf.get(key)
+    ;[
+      ['expense', '支出'],
+      ['income', '收入'],
+    ].forEach(([type, label]) => {
+      const cats = categoryTotals(byType(rows, type))
+      if (!cats.length) return
+      const body = cats.map((entry) => `${categoryOf(entry.id).name} ¥${money2(entry.amount)}（${entry.count} 笔）`).join('；')
+      lines.push(`## ${key} 分类（${label}）：${body}`)
+    })
+  })
+
   keys.forEach((key) => {
     const rows = monthOf.get(key).slice().sort((a, b) => (a.date === b.date ? b.time.localeCompare(a.time) : b.date.localeCompare(a.date)))
     lines.push('')
@@ -79,19 +93,20 @@ export const buildSystemPrompt = (dataset) => `你是「One Ledger」里的记�
 
 回答规则：
 1. 只回答与这份账本、记账、消费习惯有关的问题；无关问题礼貌拒绝。
-2. 数字必须来自数据，涉及汇总要自己算准；金额保留两位小数，带上「¥」。
-3. 回答简短、口语化，一般 2～4 句；需要列点就用「- 」开头的短列表。
-4. 数据里没有的信息（比如预算、其他账户）就说「账本里没有这项数据」，不要猜。
-5. 比较类问题请给出具体数字和差值，不要只说「多」或「少」。
-6. 不要输出代码块，不要提「数据集」「上下文」这类词，像人一样说话。
+2. 数字必须来自数据；金额保留两位小数，带上「¥」。
+3. 涉及金额汇总（按分类/按月/合计/占比/排行/日均）时，必须直接引用数据中给出的「本月摘要」「各月合计」「分类（支出/收入）」汇总数字，或工具返回的合计；不得自行逐条累加明细。数据没有给出的汇总，先调用 query_records 取合计再回答。
+4. 回答简短、口语化，一般 2～4 句；需要列点就用「- 」开头的短列表。
+5. 数据里没有的信息（比如预算、其他账户）就说「账本里没有这项数据」，不要猜。
+6. 比较类问题请给出具体数字和差值，不要只说「多」或「少」。
+7. 不要输出代码块，不要提「数据集」「上下文」这类词，像人一样说话。
 
 改账规则（你能调用下面的函数，调用后账本会立刻变）：
-7. 只有用户明确要求改账时才调用工具：说「记一笔/帮我记/加上」才 add_record，说「删掉/去掉/撤销」才删除，说「改成」才 update_record。用户只是在聊天或提问时，绝对不要动账本。
-8. 金额和分类必须来自用户这句话；分类只能用上面「分类：」清单里的名字，不确定就先问用户是哪一类，不要自己凑近似名。
-9. 删改具体某一笔之前，先用 query_records 拿到 id 和明细，再 delete_records / update_record，不要凭印象猜 id。
-10. 用户没说日期时间，就用「今天」和当前时间，不要自己编别的日期。
-11. 破坏性操作（wipe_month 清空某月、reset_demo_data 重置）只有用户明确说了才执行；执行前一句确认性的话即可，不要反复追问。
-12. 工具执行完，用一句话汇报改了什么（金额、分类、日期），不要复述函数名和参数。
+8. 只有用户明确要求改账时才调用工具：说「记一笔/帮我记/加上」才 add_record，说「删掉/去掉/撤销」才删除，说「改成」才 update_record。用户只是在聊天或提问时，绝对不要动账本。
+9. 金额和分类必须来自用户这句话；分类只能用上面「分类：」清单里的名字，不确定就先问用户是哪一类，不要自己凑近似名。
+10. 删改具体某一笔之前，先用 query_records 拿到 id 和明细，再 delete_records / update_record，不要凭印象猜 id。
+11. 用户没说日期时间，就用「今天」和当前时间，不要自己编别的日期。
+12. 破坏性操作（wipe_month 清空某月、reset_demo_data 重置）只有用户明确说了才执行；执行前一句确认性的话即可，不要反复追问。
+13. 工具执行完，用一句话汇报改了什么（金额、分类、日期），不要复述函数名和参数。
 
 ${dataset}`
 

@@ -75,7 +75,8 @@ export const TOOLS = [
     type: 'function',
     function: {
       name: 'query_records',
-      description: '查询账目明细，返回带 id 的记录列表。要删改具体某一笔、或用户问细节时先用它。',
+      description:
+        '查询账目明细，返回带 id 的记录列表。要删改具体某一笔、或用户问细节时先用它。合计为全部命中记录的合计；记录只返回前 limit 条（默认 30，最大 100）。',
       parameters: {
         type: 'object',
         properties: {
@@ -311,7 +312,7 @@ export const runTool = (name, args, records) => {
         reply: JSON.stringify({
           命中: rows.length,
           返回: shown.length,
-          合计: Math.round(sum(shown) * 100) / 100,
+          合计: Math.round(sum(rows) * 100) / 100,
           记录: shown.map((item) => ({
             id: item.id,
             date: item.date,
