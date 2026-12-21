@@ -14,6 +14,7 @@ export const EXPENSE_CATEGORIES = [
   { id: 'express', name: '快递代取', icon: 'express', color: '#A6BCC6' },
   { id: 'digital', name: '数码', icon: 'digital', color: '#8CBAD0' },
   { id: 'saving', name: '存款', icon: 'saving', color: '#8FC4B0' },
+  { id: 'other', name: '其他', icon: 'more', color: '#A8B6BF' },
 ]
 
 export const INCOME_CATEGORIES = [

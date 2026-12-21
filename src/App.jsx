@@ -20,11 +20,9 @@ import {
   downloadHighModel,
   cancelHighDownload,
   deleteHighModel,
-  openExternalLink,
 } from './native.js'
 import {
   PROVIDER_ORDER,
-  PROVIDERS,
   providerConfig,
   readProvider,
   saveProvider,
@@ -32,12 +30,12 @@ import {
   saveKey as saveProviderKey,
   readCustomProvider,
   saveCustomProvider,
-  normalizeEndpoint,
   validateEndpoint,
   readAsrMode,
   saveAsrMode,
 } from './providers.js'
 import { HIGH_MODEL } from './speechModels.js'
+import SettingsPage from './SettingsPage.jsx'
 import {
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
@@ -222,8 +220,191 @@ const useMagnetic = () => {
   }, [])
 }
 
+/** 入口元素相对视口的矩形：整页设置从这里放大/收回到这里 */
+function rectOf(el) {
+  if (!el || typeof el.getBoundingClientRect !== 'function') return null
+  const r = el.getBoundingClientRect()
+  if (!r || r.width <= 0 || r.height <= 0) return null
+  return { left: r.left, top: r.top, width: r.width, height: r.height }
+}
+
 export default function App() {
-  // 安卓返回键：不在首页就先回首页，在首页才真的退出
+  const native = isNativeShell()
+
+  // ---- AI / 语音设置状态提到 App 级：集中设置页可从任意页面打开，下载/校验不随页面卸载中断 ----
+  const [providerId, setProviderId] = useState(readProvider)
+  const [provider, setProvider] = useState(() => providerConfig(readProvider()))
+  const [apiKey, setApiKey] = useState(() => readProviderKey(readProvider()))
+  const [customProvider, setCustomProvider] = useState(readCustomProvider)
+  const [asrMode, setAsrMode] = useState(readAsrMode)
+  const [standardInfo, setStandardInfo] = useState({ state: native ? 'loading' : 'off', percent: 0 })
+  const [highInfo, setHighInfo] = useState({
+    supported: native,
+    state: 'idle',
+    percent: 0,
+    bytes: 0,
+    total: HIGH_MODEL.sizeBytes,
+    installed: false,
+    installedBytes: 0,
+    message: '',
+    source: '',
+  })
+
+  const standardLoadRef = useRef(null)
+  const prepareStandard = useCallback(async () => {
+    if (!native) {
+      setStandardInfo({ state: 'off', percent: 0 })
+      return { ready: false, error: '离线语音只在安卓 App 里可用' }
+    }
+    if (standardLoadRef.current) return standardLoadRef.current
+    setStandardInfo((current) =>
+      current.state === 'ready' ? current : { state: 'loading', percent: 0 },
+    )
+    const task = (async () => {
+      try {
+        const result = await prepareStandardSpeech((payload) => {
+          if (payload?.state === 'loading') {
+            setStandardInfo({ state: 'loading', percent: Number(payload.percent) || 0 })
+          }
+        })
+        if (result?.ready) {
+          setStandardInfo({
+            state: 'ready',
+            percent: 100,
+            model: result.model || 'sherpa-onnx 中文流式 Zipformer',
+          })
+          return result
+        }
+        const failure = result?.error || '未知原因'
+        setStandardInfo({ state: 'error', percent: 0, message: failure })
+        return { ready: false, error: failure }
+      } catch (error) {
+        const failure = error?.message || '未知原因'
+        setStandardInfo({ state: 'error', percent: 0, message: failure })
+        return { ready: false, error: failure }
+      } finally {
+        standardLoadRef.current = null
+      }
+    })()
+    standardLoadRef.current = task
+    return task
+  }, [native])
+
+  useEffect(() => {
+    if (native && asrMode === 'standard') prepareStandard()
+  }, [native, asrMode, prepareStandard])
+
+  // 高精度模型状态轮询：下载/校验在前台服务里跑，切页面、锁屏也会继续
+  useEffect(() => {
+    if (!native) return undefined
+    let alive = true
+    const tick = async () => {
+      try {
+        const status = await speechDownloadStatus()
+        if (!alive) return
+        const next = normalizeHighInfo(status)
+        setHighInfo((previous) => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next))
+      } catch (error) {
+        /* 插件未就绪时保持当前状态，不打扰记账 */
+      }
+    }
+    tick()
+    const timer = window.setInterval(tick, 1000)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [native])
+
+  const refreshHighInfo = async () => {
+    try {
+      setHighInfo(normalizeHighInfo(await speechDownloadStatus()))
+    } catch (error) {
+      setHighInfo((previous) => ({
+        ...previous,
+        state: 'error',
+        message: error?.message || '读取不了模型状态',
+      }))
+    }
+  }
+
+  const startHighDownload = async () => {
+    setHighInfo((previous) => ({ ...previous, state: 'downloading', message: '', percent: 0, bytes: 0 }))
+    try {
+      const result = await downloadHighModel({
+        urls: HIGH_MODEL.urls,
+        sha256: HIGH_MODEL.sha256,
+        sizeBytes: HIGH_MODEL.sizeBytes,
+      })
+      if (result?.state === 'error') {
+        setHighInfo((previous) => ({
+          ...previous,
+          state: 'error',
+          message: result.message || '下载启动失败',
+        }))
+        return
+      }
+    } catch (error) {
+      setHighInfo((previous) => ({
+        ...previous,
+        state: 'error',
+        message: error?.message || '下载启动失败',
+      }))
+      return
+    }
+    await refreshHighInfo()
+  }
+
+  const cancelHigh = async () => {
+    try {
+      await cancelHighDownload()
+    } catch (error) {
+      /* 取消失败最多是已经下载完，刷新看真实状态 */
+    }
+    await refreshHighInfo()
+  }
+
+  const removeHigh = async () => {
+    try {
+      await deleteHighModel()
+    } catch (error) {
+      /* 删除失败时下面的刷新会把真实状态带回来 */
+    }
+    await refreshHighInfo()
+  }
+
+  // ---- 整页集中设置：from 任意页面可打开；关闭由页内收回动画负责 ----
+  const [settings, setSettings] = useState(null)
+  const settingsCloseRef = useRef(null)
+  const settingsReturnRef = useRef(null)
+  const openSettings = useCallback((group = 'ai', origin = null) => {
+    settingsReturnRef.current = document.activeElement
+    setSettings({ group, origin: origin || null })
+  }, [])
+  const closeSettings = useCallback(() => {
+    setSettings(null)
+    const previous = settingsReturnRef.current
+    settingsReturnRef.current = null
+    try {
+      previous?.focus?.({ preventScroll: true })
+    } catch (error) {
+      /* 入口已不在页面上时忽略 */
+    }
+  }, [])
+  const saveSettings = useCallback((payload) => {
+    saveProvider(payload.providerId)
+    PROVIDER_ORDER.forEach((id) => saveProviderKey(id, payload.keys?.[id] || ''))
+    saveCustomProvider(payload.custom)
+    saveAsrMode(payload.asrMode)
+    setProviderId(payload.providerId)
+    setProvider(providerConfig(payload.providerId, payload.custom))
+    setApiKey(payload.keys?.[payload.providerId] || '')
+    setCustomProvider(payload.custom)
+    setAsrMode(payload.asrMode)
+    setToast('已保存')
+  }, [])
+
+  // 安卓返回键：集中设置页打开时先走收回动画；否则不在首页就先回首页，在首页才真的退出
   useEffect(() => {
     if (!isNativeShell()) return undefined
     let handle = null
@@ -231,6 +412,10 @@ export default function App() {
     import('@capacitor/app')
       .then(({ App: CapApp }) =>
         CapApp.addListener('backButton', () => {
+          if (settingsCloseRef.current) {
+            settingsCloseRef.current()
+            return
+          }
           const hash = window.location.hash
           if (hash && hash !== '#/' && hash !== '#') window.history.back()
           else CapApp.exitApp()
@@ -640,6 +825,7 @@ export default function App() {
             onOpenCategory={openCategory}
             onAdd={() => openForm(null)}
             onChat={() => go('chat')}
+            onOpenSettings={(origin) => openSettings('ai', origin)}
             moreOpen={moreOpen}
             onMore={() => setMoreOpen((value) => !value)}
             onWipe={() => {
@@ -675,10 +861,13 @@ export default function App() {
             records={records}
             onRecords={setRecords}
             go={go}
-            appVersion={APP_VERSION}
-            checkingUpdate={updates.checking}
-            updateNote={updates.checkNote}
-            onCheckUpdate={() => updates.checkForUpdate()}
+            provider={provider}
+            apiKey={apiKey}
+            asrMode={asrMode}
+            standardInfo={standardInfo}
+            highInfo={highInfo}
+            prepareStandard={prepareStandard}
+            onOpenSettings={openSettings}
           />
         )}
       </main>
@@ -736,6 +925,31 @@ export default function App() {
       )}
       {splash === 'off' && updates.sheet && (
         <UpdateSheet release={updates.sheet.release} onClose={updates.closeSheet} onLater={updates.dismissVersion} />
+      )}
+
+      {settings && (
+        <SettingsPage
+          group={settings.group}
+          origin={settings.origin}
+          native={native}
+          providerId={providerId}
+          custom={customProvider}
+          asrMode={asrMode}
+          standardInfo={standardInfo}
+          highInfo={highInfo}
+          onStandardRetry={() => prepareStandard()}
+          onHighDownload={startHighDownload}
+          onHighCancel={cancelHigh}
+          onHighDelete={removeHigh}
+          appVersion={APP_VERSION}
+          checkingUpdate={updates.checking}
+          updateNote={updates.checkNote}
+          onCheckUpdate={() => updates.checkForUpdate()}
+          onSave={saveSettings}
+          onClose={closeSettings}
+          closeRef={settingsCloseRef}
+          toast={toast}
+        />
       )}
     </div>
   )
@@ -806,6 +1020,7 @@ function HomePage({
   onOpenCategory,
   onAdd,
   onChat,
+  onOpenSettings,
   moreOpen,
   onMore,
   onWipe,
@@ -878,6 +1093,14 @@ function HomePage({
               </div>
             )}
           </div>
+          <button
+            type="button"
+            className="icon-btn home-gear"
+            aria-label="设置"
+            onClick={(event) => onOpenSettings(rectOf(event.currentTarget))}
+          >
+            <Icon name="sliders" size={18} />
+          </button>
         </div>
       </header>
 
@@ -1948,7 +2171,18 @@ const normalizeHighInfo = (status) => ({
   source: status?.source || '',
 })
 
-function ChatPage({ records, onRecords, go, appVersion, checkingUpdate, updateNote, onCheckUpdate }) {
+function ChatPage({
+  records,
+  onRecords,
+  go,
+  provider,
+  apiKey,
+  asrMode,
+  standardInfo,
+  highInfo,
+  prepareStandard,
+  onOpenSettings,
+}) {
   const [messages, setMessages] = useState([
     {
       role: 'ai',
@@ -1959,13 +2193,13 @@ function ChatPage({ records, onRecords, go, appVersion, checkingUpdate, updateNo
   const [pending, setPending] = useState(false)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
-  const [providerId, setProviderId] = useState(readProvider)
-  const [provider, setProvider] = useState(() => providerConfig(readProvider()))
-  const [apiKey, setApiKey] = useState(() => readProviderKey(readProvider()))
-  const [customProvider, setCustomProvider] = useState(readCustomProvider)
-  const [asrMode, setAsrMode] = useState(readAsrMode)
-  const [settingsOpen, setSettingsOpen] = useState(false)
   const [listening, setListening] = useState(false)
+
+  // 在设置里保存了新的 Key / 服务商后，清掉上一次「未配置」之类的报错
+  useEffect(() => {
+    setError('')
+  }, [provider, apiKey])
+
   const [introOpen, setIntroOpen] = useState(() => {
     try {
       return !window.localStorage.getItem('ledger.chat.intro')
@@ -2184,18 +2418,8 @@ function ChatPage({ records, onRecords, go, appVersion, checkingUpdate, updateNo
   const voiceSessionRef = useRef(0)
   const voiceStartingRef = useRef(false)
   const MIC_MIN_HOLD = 320
-  const [standardInfo, setStandardInfo] = useState({ state: native ? 'loading' : 'off', percent: 0 })
-  const [highInfo, setHighInfo] = useState({
-    supported: native,
-    state: 'idle',
-    percent: 0,
-    bytes: 0,
-    total: HIGH_MODEL.sizeBytes,
-    installed: false,
-    installedBytes: 0,
-    message: '',
-    source: '',
-  })
+  // 最近一次按住麦克风时的位置：高精度模型未下载时用它作为语音设置页的放大起点
+  const lastMicRectRef = useRef(null)
 
   useEffect(() => {
     let alive = true
@@ -2353,130 +2577,6 @@ function ChatPage({ records, onRecords, go, appVersion, checkingUpdate, updateNo
       setVoiceError(true)
       return 'failed'
     }
-  }
-
-  /** APK 内置的标准流式模型（sherpa-onnx Zipformer）：进页面就后台加载，点麦克风不用等 */
-  const standardLoadRef = useRef(null)
-  const prepareStandard = useCallback(async () => {
-    if (!native) {
-      setStandardInfo({ state: 'off', percent: 0 })
-      return { ready: false, error: '离线语音只在安卓 App 里可用' }
-    }
-    if (standardLoadRef.current) return standardLoadRef.current
-    setStandardInfo((current) =>
-      current.state === 'ready' ? current : { state: 'loading', percent: 0 },
-    )
-    const task = (async () => {
-      try {
-        const result = await prepareStandardSpeech((payload) => {
-          if (payload?.state === 'loading') {
-            setStandardInfo({ state: 'loading', percent: Number(payload.percent) || 0 })
-          }
-        })
-        if (result?.ready) {
-          setStandardInfo({
-            state: 'ready',
-            percent: 100,
-            model: result.model || 'sherpa-onnx 中文流式 Zipformer',
-          })
-          return result
-        }
-        const failure = result?.error || '未知原因'
-        setStandardInfo({ state: 'error', percent: 0, message: failure })
-        return { ready: false, error: failure }
-      } catch (error) {
-        const failure = error?.message || '未知原因'
-        setStandardInfo({ state: 'error', percent: 0, message: failure })
-        return { ready: false, error: failure }
-      } finally {
-        standardLoadRef.current = null
-      }
-    })()
-    standardLoadRef.current = task
-    return task
-  }, [native])
-
-  useEffect(() => {
-    if (native && asrMode === 'standard') prepareStandard()
-  }, [native, asrMode, prepareStandard])
-
-  // 高精度模型状态轮询：下载/校验在前台服务里跑，切页面、锁屏也会继续
-  useEffect(() => {
-    if (!native) return undefined
-    let alive = true
-    const tick = async () => {
-      try {
-        const status = await speechDownloadStatus()
-        if (!alive) return
-        const next = normalizeHighInfo(status)
-        setHighInfo((previous) => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next))
-      } catch (error) {
-        /* 插件未就绪时保持当前状态，不打扰记账 */
-      }
-    }
-    tick()
-    const timer = window.setInterval(tick, 1000)
-    return () => {
-      alive = false
-      window.clearInterval(timer)
-    }
-  }, [native])
-
-  const refreshHighInfo = async () => {
-    try {
-      setHighInfo(normalizeHighInfo(await speechDownloadStatus()))
-    } catch (error) {
-      setHighInfo((previous) => ({
-        ...previous,
-        state: 'error',
-        message: error?.message || '读取不了模型状态',
-      }))
-    }
-  }
-
-  const startHighDownload = async () => {
-    setHighInfo((previous) => ({ ...previous, state: 'downloading', message: '', percent: 0, bytes: 0 }))
-    try {
-      const result = await downloadHighModel({
-        urls: HIGH_MODEL.urls,
-        sha256: HIGH_MODEL.sha256,
-        sizeBytes: HIGH_MODEL.sizeBytes,
-      })
-      if (result?.state === 'error') {
-        setHighInfo((previous) => ({
-          ...previous,
-          state: 'error',
-          message: result.message || '下载启动失败',
-        }))
-        return
-      }
-    } catch (error) {
-      setHighInfo((previous) => ({
-        ...previous,
-        state: 'error',
-        message: error?.message || '下载启动失败',
-      }))
-      return
-    }
-    await refreshHighInfo()
-  }
-
-  const cancelHigh = async () => {
-    try {
-      await cancelHighDownload()
-    } catch (error) {
-      /* 取消失败最多是已经下载完，刷新看真实状态 */
-    }
-    await refreshHighInfo()
-  }
-
-  const removeHigh = async () => {
-    try {
-      await deleteHighModel()
-    } catch (error) {
-      /* 删除失败时下面的刷新会把真实状态带回来 */
-    }
-    await refreshHighInfo()
   }
 
   /** 内置 sherpa-onnx 识别：按住期间持续录音，松手后才出最终文字并发送 */
@@ -2793,7 +2893,7 @@ function ChatPage({ records, onRecords, go, appVersion, checkingUpdate, updateNo
           setListening(false)
           setVoiceError(true)
           setVoiceHint('高精度模型还没下载，去设置里下载（约 153 MB）')
-          setSettingsOpen(true)
+          onOpenSettings('voice', lastMicRectRef.current)
           return
         }
         await startSherpaVoice('precise', session)
@@ -2851,6 +2951,7 @@ function ChatPage({ records, onRecords, go, appVersion, checkingUpdate, updateNo
       /* 键盘或旧浏览器没有指针捕获 */
     }
     if (listening || voiceStartingRef.current) cancelVoice()
+    lastMicRectRef.current = rectOf(event.currentTarget)
     holdRef.current = true
     holdStartRef.current = performance.now()
     startVoice()
@@ -2924,7 +3025,7 @@ function ChatPage({ records, onRecords, go, appVersion, checkingUpdate, updateNo
         <button
           type="button"
           className="icon-btn chat__settings"
-          onClick={() => setSettingsOpen(true)}
+          onClick={(event) => onOpenSettings('ai', rectOf(event.currentTarget))}
           aria-label="API 设置"
         >
           <Icon name="sliders" size={17} />
@@ -2986,7 +3087,7 @@ function ChatPage({ records, onRecords, go, appVersion, checkingUpdate, updateNo
       {error && (
         <div className="chat__error" role="alert">
           <span>{error}</span>
-          <button type="button" onClick={() => setSettingsOpen(true)}>
+          <button type="button" onClick={(event) => onOpenSettings('ai', rectOf(event.currentTarget))}>
             去设置
           </button>
         </div>
@@ -3060,7 +3161,7 @@ function ChatPage({ records, onRecords, go, appVersion, checkingUpdate, updateNo
               className="chat__voice-retry"
               onClick={() => {
                 if (asrMode === 'standard') prepareStandard()
-                else setSettingsOpen(true)
+                else onOpenSettings('voice', rectOf(event.currentTarget))
               }}
             >
               {asrMode === 'standard' ? '重新加载模型' : '打开语音设置'}
@@ -3072,9 +3173,9 @@ function ChatPage({ records, onRecords, go, appVersion, checkingUpdate, updateNo
       {guideOpen && (
         <ApiGuide
           onClose={() => setGuideOpen(false)}
-          onGo={() => {
+          onGo={(rect) => {
             setGuideOpen(false)
-            setSettingsOpen(true)
+            onOpenSettings('ai', rect)
           }}
         />
       )}
@@ -3092,38 +3193,6 @@ function ChatPage({ records, onRecords, go, appVersion, checkingUpdate, updateNo
         />
       )}
 
-      {settingsOpen && (
-        <AiSettings
-          providerId={providerId}
-          custom={customProvider}
-          native={native}
-          asrMode={asrMode}
-          standardInfo={standardInfo}
-          highInfo={highInfo}
-          onStandardRetry={() => prepareStandard()}
-          onHighDownload={startHighDownload}
-          onHighCancel={cancelHigh}
-          onHighDelete={removeHigh}
-          appVersion={appVersion}
-          checkingUpdate={checkingUpdate}
-          updateNote={updateNote}
-          onCheckUpdate={onCheckUpdate}
-          onClose={() => setSettingsOpen(false)}
-          onSave={(payload) => {
-            saveProvider(payload.providerId)
-            PROVIDER_ORDER.forEach((id) => saveProviderKey(id, payload.keys?.[id] || ''))
-            saveCustomProvider(payload.custom)
-            saveAsrMode(payload.asrMode)
-            setProviderId(payload.providerId)
-            setProvider(providerConfig(payload.providerId, payload.custom))
-            setApiKey(payload.keys?.[payload.providerId] || '')
-            setCustomProvider(payload.custom)
-            setAsrMode(payload.asrMode)
-            setSettingsOpen(false)
-            setError('')
-          }}
-        />
-      )}
     </div>
   )
 }
@@ -3164,7 +3233,11 @@ function ApiGuide({ onClose, onGo }) {
           <button type="button" className="dialog__btn" onClick={onClose}>
             先不用
           </button>
-          <button type="button" className="dialog__btn dialog__btn--primary" onClick={onGo}>
+          <button
+            type="button"
+            className="dialog__btn dialog__btn--primary"
+            onClick={(event) => onGo?.(rectOf(event.currentTarget))}
+          >
             去设置
           </button>
         </div>
@@ -3195,452 +3268,6 @@ function ChatIntro({ onClose }) {
         <div className="dialog__actions">
           <button type="button" className="dialog__btn dialog__btn--primary" onClick={onClose}>
             知道了
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-const ASR_OPTIONS = [
-  {
-    id: 'standard',
-    title: '标准',
-    badge: '内置 · 离线',
-    note: '流式识别，边说边出字；模型随 App 打包，开箱即用。',
-  },
-  {
-    id: 'precise',
-    title: '高精度',
-    badge: '按需下载 · 离线',
-    note: 'SenseVoiceSmall，按住说话、松手后识别并加标点；下载约 153 MB。',
-  },
-  {
-    id: 'system',
-    title: '系统语音',
-    badge: '手机自带',
-    note: '调用系统语音识别，不占额外存储；是否联网或收费取决于手机厂商。',
-  },
-]
-
-const formatModelSize = (bytes) => {
-  const value = Number(bytes) || 0
-  if (value >= 1024 * 1024 * 1024) return `${(value / (1024 * 1024 * 1024)).toFixed(2)} GB`
-  if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`
-  if (value >= 1024) return `${Math.round(value / 1024)} KB`
-  return `${value} B`
-}
-
-function AiSettings({
-  providerId,
-  custom,
-  native,
-  asrMode,
-  standardInfo,
-  highInfo,
-  onStandardRetry,
-  onHighDownload,
-  onHighCancel,
-  onHighDelete,
-  appVersion,
-  checkingUpdate,
-  updateNote,
-  onCheckUpdate,
-  onClose,
-  onSave,
-}) {
-  const [chosen, setChosen] = useState(providerId)
-  const [keys, setKeys] = useState(() => ({
-    glm: readProviderKey('glm'),
-    deepseek: readProviderKey('deepseek'),
-    custom: readProviderKey('custom'),
-  }))
-  const [customDraft, setCustomDraft] = useState(() => ({
-    endpoint: custom?.endpoint || '',
-    model: custom?.model || '',
-  }))
-  const [mode, setMode] = useState(asrMode)
-  const [visible, setVisible] = useState(false)
-  const [formError, setFormError] = useState('')
-  const [tab, setTab] = useState('ai')
-  const selected = PROVIDERS[chosen] || PROVIDERS.glm
-  const keyValue = keys[chosen] || ''
-
-  const pickProvider = (id) => {
-    setChosen(id)
-    setVisible(false)
-    setFormError('')
-  }
-
-  const submit = () => {
-    if (chosen === 'custom') {
-      const endpointError = validateEndpoint(customDraft.endpoint)
-      if (endpointError) {
-        setTab('ai')
-        setFormError(endpointError)
-        return
-      }
-      if (!customDraft.model.trim()) {
-        setTab('ai')
-        setFormError('请填写自定义服务的模型名，例如 moonshot-v1-8k')
-        return
-      }
-    }
-    setFormError('')
-    onSave({
-      providerId: chosen,
-      keys: {
-        glm: String(keys.glm || '').trim(),
-        deepseek: String(keys.deepseek || '').trim(),
-        custom: String(keys.custom || '').trim(),
-      },
-      custom: {
-        endpoint: normalizeEndpoint(customDraft.endpoint),
-        model: customDraft.model.trim(),
-      },
-      asrMode: mode,
-    })
-  }
-
-  const highInstalled = Boolean(highInfo?.installed)
-  const highState = highInfo?.state || 'idle'
-  const highBusy = highState === 'downloading' || highState === 'verifying'
-  const highPercent = Math.max(0, Math.min(100, Number(highInfo?.percent) || 0))
-
-  return (
-    <div className="overlay overlay--center" role="presentation" onClick={onClose}>
-      <div
-        className="dialog dialog--wide"
-        role="dialog"
-        aria-modal="true"
-        aria-label="设置"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <span className="dialog__badge">
-          <Icon name="sliders" size={18} />
-        </span>
-        <h2 className="dialog__title">设置</h2>
-        <div className="settings-tabs" role="tablist" aria-label="设置分类">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'ai'}
-            className={`settings-tab${tab === 'ai' ? ' is-active' : ''}`}
-            onClick={() => setTab('ai')}
-          >
-            AI 服务商
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'voice'}
-            className={`settings-tab${tab === 'voice' ? ' is-active' : ''}`}
-            onClick={() => setTab('voice')}
-          >
-            语音识别
-          </button>
-        </div>
-        <p className="dialog__body">
-          {tab === 'ai'
-            ? '每一家服务的 Key 分开保存；切换服务商不会丢掉其他家的配置。'
-            : '选择语音识别档位，并管理高精度离线模型。'}
-        </p>
-
-        {tab === 'ai' ? (
-          <p className="settings-billing">
-            AI 服务商由你自备 Key，对话费用由对应服务商按实际用量收取；不填 Key 时只使用本地规则，不产生 AI 调用费用。
-          </p>
-        ) : null}
-
-        {tab === 'ai' ? (
-        <section className="settings-section" aria-label="AI 服务商">
-          <h3 className="settings-section__title">AI 服务商</h3>
-          <div className="provider-tabs" role="tablist" aria-label="选择 AI 服务商">
-            {PROVIDER_ORDER.map((id) => {
-              const item = PROVIDERS[id]
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={chosen === id}
-                  className={`provider-tab${chosen === id ? ' is-active' : ''}`}
-                  onClick={() => pickProvider(id)}
-                >
-                  <strong>{item.name}</strong>
-                  <span>{item.tag}</span>
-                </button>
-              )
-            })}
-          </div>
-          <p className="provider-note">{selected.note}</p>
-
-          {chosen === 'custom' ? (
-            <>
-              <label className="dialog__field">
-                <span>接口地址</span>
-                <input
-                  className="dialog__input"
-                  type="url"
-                  value={customDraft.endpoint}
-                  placeholder="https://api.moonshot.cn/v1"
-                  spellCheck={false}
-                  autoCapitalize="none"
-                  onChange={(event) => {
-                    setCustomDraft((draft) => ({ ...draft, endpoint: event.target.value }))
-                    setFormError('')
-                  }}
-                />
-              </label>
-              <label className="dialog__field">
-                <span>模型名</span>
-                <input
-                  className="dialog__input"
-                  type="text"
-                  value={customDraft.model}
-                  placeholder="moonshot-v1-8k"
-                  spellCheck={false}
-                  autoCapitalize="none"
-                  onChange={(event) => {
-                    setCustomDraft((draft) => ({ ...draft, model: event.target.value }))
-                    setFormError('')
-                  }}
-                />
-              </label>
-              <p className="settings-hint">
-                填到 /v1 会自动补全 /chat/completions；也可以直接填完整地址。需要接口支持 Function
-                Calling；Kimi、通义、本地 Ollama / llama-server 都可以。
-              </p>
-            </>
-          ) : null}
-
-          <label className="dialog__field">
-            <span>
-              {selected.name} API Key
-              <em className="dialog__field-tag">{chosen === 'custom' ? '可留空' : '必填'}</em>
-            </span>
-            <div className="dialog__field-row">
-              <input
-                className="dialog__input"
-                type={visible ? 'text' : 'password'}
-                value={keyValue}
-                placeholder={selected.keyPlaceholder}
-                autoComplete="off"
-                spellCheck={false}
-                onChange={(event) => {
-                  const next = event.target.value
-                  setKeys((previous) => ({ ...previous, [chosen]: next }))
-                  setFormError('')
-                }}
-              />
-              <button type="button" className="dialog__ghost" onClick={() => setVisible((flag) => !flag)}>
-                {visible ? '隐藏' : '显示'}
-              </button>
-            </div>
-          </label>
-
-          {chosen === 'glm' ? (
-            <div className="glm-guide">
-              <div className="glm-guide__head">
-                <strong>没有 API Key？免费申领智谱 GLM</strong>
-                <span>推荐</span>
-              </div>
-              <ol>
-                <li>
-                  打开{' '}
-                  <button
-                    type="button"
-                    className="text-link"
-                    onClick={() => openExternalLink('https://open.bigmodel.cn')}
-                  >
-                    open.bigmodel.cn
-                  </button>
-                  ，用手机号注册并登录智谱开放平台（可能需实名认证）。
-                </li>
-                <li>进入控制台 →「API Keys」创建一把 Key，复制那串字符（通常只完整显示一次）。</li>
-                <li>回到这里粘贴到上面的输入框，点保存即可用。</li>
-              </ol>
-              <p>
-                免费额度以智谱官方为准；Key 只保存在这台设备。记账时只把问题与必要的账本摘要发给智谱；不填
-                Key 时问一问会走本地规则。
-              </p>
-            </div>
-          ) : null}
-
-          {chosen === 'deepseek' ? (
-            <p className="settings-hint">
-              DeepSeek 官方接口按量计费；旧版本的 DeepSeek Key 会自动沿用。只有 DeepSeek
-              会提示账户余额不足，其他服务商不会误报。
-            </p>
-          ) : null}
-
-          {chosen === 'custom' && !keyValue.trim() ? (
-            <p className="settings-hint">自定义服务商的 Key 可以留空（适合本机 Ollama 等不需要鉴权的接口）。</p>
-          ) : null}
-
-          {formError ? (
-            <p className="dialog__error" role="alert">
-              {formError}
-            </p>
-          ) : null}
-        </section>
-        ) : null}
-
-        {tab === 'voice' ? native ? (
-          <section className="settings-section voice-settings" aria-label="语音识别">
-            <h3 className="settings-section__title">语音识别</h3>
-            <div className="voice-cards" role="radiogroup" aria-label="选择语音识别档位">
-              {ASR_OPTIONS.map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={mode === option.id}
-                  className={`voice-card${mode === option.id ? ' is-active' : ''}`}
-                  onClick={() => setMode(option.id)}
-                >
-                  <span className="voice-card__head">
-                    <strong>{option.title}</strong>
-                    <em>{option.badge}</em>
-                  </span>
-                  <span className="voice-card__note">{option.note}</span>
-                </button>
-              ))}
-            </div>
-
-            {mode === 'standard' ? (
-              <div className="model-panel">
-                <div className="model-panel__head">
-                  <strong>标准模型</strong>
-                  <span className="model-panel__state">
-                    {standardInfo?.state === 'ready'
-                      ? '已就绪 · 离线'
-                      : standardInfo?.state === 'error'
-                        ? '加载失败'
-                        : '正在加载…'}
-                  </span>
-                </div>
-                {standardInfo?.state === 'error' ? (
-                  <>
-                    <p className="model-panel__error">没加载起来：{standardInfo.message || '未知原因'}</p>
-                    <button type="button" className="dialog__ghost" onClick={onStandardRetry}>
-                      重新加载
-                    </button>
-                  </>
-                ) : (
-                  <p className="settings-hint">模型随 App 打包，不需要下载；加载完成后点麦克风即可离线流式识别。</p>
-                )}
-              </div>
-            ) : null}
-
-            {mode === 'precise' ? (
-              <div className="model-panel">
-                <div className="model-panel__head">
-                  <strong>高精度模型 · SenseVoiceSmall int8</strong>
-                  <span className="model-panel__state">
-                    {highInstalled
-                      ? '已安装'
-                      : highBusy
-                        ? highState === 'verifying'
-                          ? '校验中…'
-                          : '下载中'
-                        : highState === 'error'
-                          ? '下载失败'
-                          : highState === 'cancelled'
-                            ? '已取消'
-                            : '未安装'}
-                  </span>
-                </div>
-
-                {highInstalled && !highBusy ? (
-                  <>
-                    <p className="settings-hint">
-                      已安装 · 占用约 {formatModelSize(highInfo.installedBytes || HIGH_MODEL.installBytes)}。按住麦克风说话，松开后识别。
-                    </p>
-                    <button
-                      type="button"
-                      className="dialog__ghost"
-                      onClick={() => {
-                        if (window.confirm('删除后下次用高精度需要重新下载，确定删除？')) onHighDelete()
-                      }}
-                    >
-                      删除模型
-                    </button>
-                  </>
-                ) : highBusy ? (
-                  <>
-                    {highState === 'downloading' ? (
-                      <>
-                        <div
-                          className="download-bar"
-                          role="progressbar"
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={Math.round(highPercent)}
-                        >
-                          <i style={{ width: `${highPercent}%` }} />
-                        </div>
-                        <p className="settings-hint">
-                          {highPercent.toFixed(1)}% · {formatModelSize(highInfo.bytes)} /{' '}
-                          {formatModelSize(highInfo.total || HIGH_MODEL.sizeBytes)}
-                          {highInfo.source ? ` · 来源 ${String(highInfo.source).replace(/^https?:\/\//, '').split('/')[0]}` : ''}
-                        </p>
-                      </>
-                    ) : (
-                      <p className="settings-hint">下载完成，正在核对 SHA-256 并解压安装…</p>
-                    )}
-                    {highState === 'downloading' ? (
-                      <button type="button" className="dialog__ghost" onClick={onHighCancel}>
-                        取消下载
-                      </button>
-                    ) : null}
-                  </>
-                ) : (
-                  <>
-                    <p className="model-panel__error">
-                      {highState === 'error'
-                        ? highInfo.message || '下载失败了，点下面重试'
-                        : highState === 'cancelled'
-                          ? '下载已取消，已下载的部分会保留。'
-                          : `尚未下载（约 ${formatModelSize(HIGH_MODEL.sizeBytes)}，解压后约 ${formatModelSize(HIGH_MODEL.installBytes)}）`}
-                    </p>
-                    <button type="button" className="dialog__ghost" onClick={onHighDownload}>
-                      {highState === 'error' ? '重试下载' : highState === 'cancelled' ? '继续下载' : '下载高精度模型'}
-                    </button>
-                  </>
-                )}
-
-                <p className="settings-hint">
-                  支持断点续传与多源自动切换；校验不通过会自动删除。安装完成后，识别全程在本机进行。
-                </p>
-              </div>
-            ) : null}
-
-            {mode === 'system' ? (
-              <p className="settings-hint">
-                系统语音不占额外存储，但可能联网或使用厂商服务；识别的可用性与费用取决于手机系统设置。
-              </p>
-            ) : null}
-          </section>
-        ) : (
-          <p className="settings-hint">网页版暂不提供语音识别设置，请在安卓 App 内使用。</p>
-        ) : null}
-
-        <div className="settings-update">
-          <span>
-            One记账 v{appVersion}
-            {updateNote ? ` · ${updateNote}` : ''}
-          </span>
-          <button type="button" className="text-link" onClick={onCheckUpdate} disabled={checkingUpdate}>
-            {checkingUpdate ? '正在检查…' : '检查更新'}
-          </button>
-        </div>
-        <div className="dialog__actions">
-          <button type="button" className="dialog__btn" onClick={onClose}>
-            取消
-          </button>
-          <button type="button" className="dialog__btn dialog__btn--primary" onClick={submit}>
-            保存
           </button>
         </div>
       </div>
